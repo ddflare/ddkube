@@ -20,16 +20,26 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	netutils "k8s.io/utils/net"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	ddkubev1alpha1 "github.com/ddflare/ddkube/api/v1alpha1"
 	"github.com/ddflare/ddkube/internal/dnsmanager"
+)
+
+const (
+	readyConditionType     = "Ready"
+	firstVerificationDelay = time.Minute
+	pendingPollInterval    = time.Minute
 )
 
 // DNSRegistrationReconciler reconciles a DNSRegistration object
@@ -41,9 +51,9 @@ type DNSRegistrationReconciler struct {
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations/finalizers,verbs=update
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
 
-// Reconcile observes the DNS record for a static ConfigMap registration.
+// Reconcile observes and updates the DNS record for a static registration.
 func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	registration := &ddkubev1alpha1.DNSRegistration{}
 	if err := r.Get(ctx, req.NamespacedName, registration); err != nil {
@@ -58,6 +68,9 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, nil
 	}
 
+	if pending := registration.Status.PendingUpdate; pending != nil {
+		return r.reconcilePendingUpdate(ctx, registration, manager, pending)
+	}
 	return r.reconcileAddress(ctx, registration, manager)
 }
 
@@ -70,17 +83,66 @@ func (r *DNSRegistrationReconciler) reconcileAddress(
 	if lookupErr != nil {
 		return r.saveLookupFailure(ctx, registration, lookupErr)
 	}
-	return r.reconcileObservedAddress(ctx, registration, observedIPv4)
+	return r.reconcileObservedAddress(ctx, registration, manager, observedIPv4)
+}
+
+func (r *DNSRegistrationReconciler) reconcilePendingUpdate(
+	ctx context.Context,
+	registration *ddkubev1alpha1.DNSRegistration,
+	manager dnsmanager.Manager,
+	pending *ddkubev1alpha1.PendingUpdate,
+) (ctrl.Result, error) {
+	if delay := time.Until(pending.AttemptedAt.Add(firstVerificationDelay)); delay > 0 {
+		return ctrl.Result{RequeueAfter: delay}, nil
+	}
+
+	observedIPv4, lookupErr := resolveIPv4(manager, registration.Spec.FQDN)
+	if lookupErr != nil {
+		return r.saveLookupFailure(ctx, registration, lookupErr)
+	}
+	if observedIPv4.Equal(parseIPv4(pending.Address)) {
+		return r.reconcileObservedAddress(ctx, registration, manager, observedIPv4)
+	}
+
+	ready := metav1.Condition{
+		Type:               readyConditionType,
+		ObservedGeneration: registration.Generation,
+		Status:             metav1.ConditionFalse,
+		Reason:             "UpdatePending",
+		Message:            "Waiting for a lookup to confirm the attempted IPv4 address",
+	}
+	return r.saveStatus(ctx, registration, ready, observedIPv4, pending)
 }
 
 func (r *DNSRegistrationReconciler) reconcileObservedAddress(
 	ctx context.Context,
 	registration *ddkubev1alpha1.DNSRegistration,
+	manager dnsmanager.Manager,
 	observedIPv4 net.IP,
 ) (ctrl.Result, error) {
 	desiredIPv4 := parseIPv4(registration.Spec.Address)
-	ready := readyConditionForIPv4(observedIPv4, desiredIPv4, registration.Generation)
-	return r.saveStatus(ctx, registration, ready, observedIPv4)
+	if observedIPv4 != nil && observedIPv4.Equal(desiredIPv4) {
+		ready := metav1.Condition{
+			Type:               readyConditionType,
+			ObservedGeneration: registration.Generation,
+			Status:             metav1.ConditionTrue,
+			Reason:             "AddressMatches",
+			Message:            "Resolved address matches the desired IPv4 address",
+		}
+		return r.saveStatus(ctx, registration, ready, observedIPv4, nil)
+	}
+
+	ready := metav1.Condition{
+		Type:               readyConditionType,
+		ObservedGeneration: registration.Generation,
+		Status:             metav1.ConditionFalse,
+		Reason:             "AddressMismatch",
+		Message:            "Resolved address does not match the desired IPv4 address",
+	}
+	if desiredIPv4 == nil {
+		return r.saveStatus(ctx, registration, ready, observedIPv4, nil)
+	}
+	return r.reserveAndUpdate(ctx, registration, manager, ready, observedIPv4, desiredIPv4.String())
 }
 
 func (r *DNSRegistrationReconciler) managerForRegistration(
@@ -109,35 +171,48 @@ func parseIPv4(address string) net.IP {
 	return netutils.ParseIPSloppy(address).To4()
 }
 
-func readyConditionForIPv4(observed, desired net.IP, generation int64) metav1.Condition {
-	ready := metav1.Condition{
-		Type:               "Ready",
-		ObservedGeneration: generation,
-		Status:             metav1.ConditionFalse,
-		Reason:             "AddressMismatch",
-		Message:            "Resolved address does not match the desired IPv4 address",
-	}
-	if observed != nil && observed.Equal(desired) {
-		ready.Status = metav1.ConditionTrue
-		ready.Reason = "AddressMatches"
-		ready.Message = "Resolved address matches the desired IPv4 address"
-	}
-	return ready
-}
-
 func (r *DNSRegistrationReconciler) saveLookupFailure(
 	ctx context.Context,
 	registration *ddkubev1alpha1.DNSRegistration,
 	lookupErr error,
 ) (ctrl.Result, error) {
 	ready := metav1.Condition{
-		Type:               "Ready",
+		Type:               readyConditionType,
 		ObservedGeneration: registration.Generation,
 		Status:             metav1.ConditionUnknown,
 		Reason:             "LookupFailed",
 		Message:            fmt.Sprintf("Could not resolve the DNS record: %v", lookupErr),
 	}
-	return r.saveStatus(ctx, registration, ready, nil)
+	return r.saveStatus(ctx, registration, ready, nil, registration.Status.PendingUpdate)
+}
+
+func (r *DNSRegistrationReconciler) reserveAndUpdate(
+	ctx context.Context,
+	registration *ddkubev1alpha1.DNSRegistration,
+	manager dnsmanager.Manager,
+	ready metav1.Condition,
+	observedIPv4 net.IP,
+	desiredAddress string,
+) (ctrl.Result, error) {
+	pending := &ddkubev1alpha1.PendingUpdate{
+		Address:     desiredAddress,
+		AttemptedAt: metav1.Now(),
+	}
+	if _, err := r.saveStatus(ctx, registration, ready, observedIPv4, pending); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if err := manager.Update(registration.Spec.FQDN, pending.Address); err != nil {
+		log.FromContext(ctx).Error(err, "Could not update DNS record", "fqdn", registration.Spec.FQDN, "address", pending.Address)
+		ready.Reason = "UpdateFailed"
+		ready.Message = fmt.Sprintf("Could not update the DNS record: %v", err)
+		if _, statusErr := r.saveStatus(ctx, registration, ready, observedIPv4, registration.Status.PendingUpdate); statusErr != nil {
+			return ctrl.Result{}, statusErr
+		}
+	}
+
+	delay := time.Until(pending.AttemptedAt.Add(firstVerificationDelay))
+	return ctrl.Result{RequeueAfter: max(delay, time.Nanosecond)}, nil
 }
 
 func (r *DNSRegistrationReconciler) saveStatus(
@@ -145,6 +220,7 @@ func (r *DNSRegistrationReconciler) saveStatus(
 	registration *ddkubev1alpha1.DNSRegistration,
 	ready metav1.Condition,
 	observedIPv4 net.IP,
+	pending *ddkubev1alpha1.PendingUpdate,
 ) (ctrl.Result, error) {
 	status := &registration.Status
 	statusChanged := meta.SetStatusCondition(&status.Conditions, ready)
@@ -155,9 +231,14 @@ func (r *DNSRegistrationReconciler) saveStatus(
 			statusChanged = true
 		}
 	}
+	if status.PendingUpdate != pending {
+		status.PendingUpdate = pending
+		statusChanged = true
+	}
 
 	if statusChanged {
-		if err := r.Status().Update(ctx, registration); err != nil {
+		// Strict validation rejects reservations when the installed CRD lacks the pendingUpdate field.
+		if err := r.Status().Update(ctx, registration, client.FieldValidation(metav1.FieldValidationStrict)); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -165,14 +246,21 @@ func (r *DNSRegistrationReconciler) saveStatus(
 	result := ctrl.Result{}
 	if interval := registration.Spec.PollInterval; interval != nil {
 		result.RequeueAfter = interval.Duration
+	} else if pending != nil {
+		result.RequeueAfter = pendingPollInterval
 	}
 	return result, nil
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *DNSRegistrationReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	registrationChanges := predicate.Or(
+		predicate.GenerationChangedPredicate{},
+		predicate.AnnotationChangedPredicate{},
+		predicate.LabelChangedPredicate{},
+	)
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&ddkubev1alpha1.DNSRegistration{}).
+		For(&ddkubev1alpha1.DNSRegistration{}, builder.WithPredicates(registrationChanges)).
 		Named("dnsregistration").
 		Complete(r)
 }

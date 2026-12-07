@@ -95,12 +95,28 @@ type DNSRegistrationStatus struct {
 	// +kubebuilder:validation:Format=ipv4
 	LastResolvedAddress string `json:"lastResolvedAddress,omitempty"`
 
+	// PendingUpdate is a reserved write awaiting verification by a lookup.
+	// +optional
+	PendingUpdate *PendingUpdate `json:"pendingUpdate,omitempty"`
+
 	// Conditions represent the current state of the DNSRegistration.
-	// Ready reports whether the observed address matches the desired address.
+	// Ready reports whether the desired address has been confirmed by a lookup.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// PendingUpdate records the address and time of a reserved DNS write.
+type PendingUpdate struct {
+	// Address is the IPv4 address reserved for the write.
+	// +required
+	// +kubebuilder:validation:Format=ipv4
+	Address string `json:"address"`
+
+	// AttemptedAt is when the controller reserved the write.
+	// +required
+	AttemptedAt metav1.Time `json:"attemptedAt"`
 }
 
 // +kubebuilder:object:root=true
