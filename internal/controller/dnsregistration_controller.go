@@ -36,9 +36,6 @@ import (
 type DNSRegistrationReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
-
-	// NewDNSManager initializes the backend for a registration on each reconcile.
-	NewDNSManager func(context.Context, *ddkubev1alpha1.DNSRegistration) (dnsmanager.Manager, error)
 }
 
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations,verbs=get;list;watch;create;update;patch;delete
@@ -52,15 +49,13 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if err := r.Get(ctx, req.NamespacedName, registration); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if !registration.DeletionTimestamp.IsZero() ||
-		registration.Spec.Provider.Type != ddkubev1alpha1.DNSProviderConfigMap ||
-		registration.Spec.Address == "" {
+	if !registration.DeletionTimestamp.IsZero() || registration.Spec.Address == "" {
 		return ctrl.Result{}, nil
 	}
 
-	manager, err := r.NewDNSManager(ctx, registration)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("initialize DNS manager: %w", err)
+	manager := r.managerForRegistration(ctx, registration)
+	if manager == nil {
+		return ctrl.Result{}, nil
 	}
 
 	observedIPv4, lookupErr := resolveIPv4(manager, registration.Spec.FQDN)
@@ -78,6 +73,18 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	desiredIPv4 := parseIPv4(registration.Spec.Address)
 	ready := readyConditionForIPv4(observedIPv4, desiredIPv4, registration.Generation)
 	return r.saveStatus(ctx, registration, ready, observedIPv4)
+}
+
+func (r *DNSRegistrationReconciler) managerForRegistration(
+	ctx context.Context,
+	registration *ddkubev1alpha1.DNSRegistration,
+) dnsmanager.Manager {
+	switch registration.Spec.Provider.Type {
+	case ddkubev1alpha1.DNSProviderConfigMap:
+		return dnsmanager.NewConfigMap(ctx, r.Client, registration)
+	default:
+		return nil
+	}
 }
 
 func resolveIPv4(manager dnsmanager.Manager, fqdn string) (net.IP, error) {
