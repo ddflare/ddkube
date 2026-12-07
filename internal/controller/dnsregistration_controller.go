@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"net"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -62,35 +63,62 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, fmt.Errorf("initialize DNS manager: %w", err)
 	}
 
-	observed, lookupErr := manager.Resolve(registration.Spec.FQDN)
+	observedIPv4, lookupErr := resolveIPv4(manager, registration.Spec.FQDN)
+	if lookupErr != nil {
+		ready := metav1.Condition{
+			Type:               "Ready",
+			ObservedGeneration: registration.Generation,
+			Status:             metav1.ConditionUnknown,
+			Reason:             "LookupFailed",
+			Message:            fmt.Sprintf("Could not resolve the DNS record: %v", lookupErr),
+		}
+		return r.saveStatus(ctx, registration, ready, nil)
+	}
+
+	desiredIPv4 := parseIPv4(registration.Spec.Address)
+	ready := readyConditionForIPv4(observedIPv4, desiredIPv4, registration.Generation)
+	return r.saveStatus(ctx, registration, ready, observedIPv4)
+}
+
+func resolveIPv4(manager dnsmanager.Manager, fqdn string) (net.IP, error) {
+	observed, err := manager.Resolve(fqdn)
+	if err != nil {
+		return nil, err
+	}
+	return parseIPv4(observed), nil
+}
+
+func parseIPv4(address string) net.IP {
 	// The CRD accepts IPv4 addresses with leading zeros (192.000.002.010)
 	// and IPv4-mapped addresses (::ffff:192.0.2.10). Both represent 192.0.2.10.
-	observedIPv4 := netutils.ParseIPSloppy(observed).To4()
-	desiredIPv4 := netutils.ParseIPSloppy(registration.Spec.Address).To4()
-	validObservation := lookupErr == nil && observedIPv4 != nil
+	return netutils.ParseIPSloppy(address).To4()
+}
 
+func readyConditionForIPv4(observed, desired net.IP, generation int64) metav1.Condition {
 	ready := metav1.Condition{
 		Type:               "Ready",
-		ObservedGeneration: registration.Generation,
+		ObservedGeneration: generation,
+		Status:             metav1.ConditionFalse,
+		Reason:             "AddressMismatch",
+		Message:            "Resolved address does not match the desired IPv4 address",
 	}
-	switch {
-	case lookupErr != nil:
-		ready.Status = metav1.ConditionUnknown
-		ready.Reason = "LookupFailed"
-		ready.Message = fmt.Sprintf("Could not resolve the DNS record: %v", lookupErr)
-	case validObservation && observedIPv4.Equal(desiredIPv4):
+	if observed != nil && observed.Equal(desired) {
 		ready.Status = metav1.ConditionTrue
 		ready.Reason = "AddressMatches"
 		ready.Message = "Resolved address matches the desired IPv4 address"
-	default:
-		ready.Status = metav1.ConditionFalse
-		ready.Reason = "AddressMismatch"
-		ready.Message = "Resolved address does not match the desired IPv4 address"
 	}
+	return ready
+}
 
+func (r *DNSRegistrationReconciler) saveStatus(
+	ctx context.Context,
+	registration *ddkubev1alpha1.DNSRegistration,
+	ready metav1.Condition,
+	observedIPv4 net.IP,
+) (ctrl.Result, error) {
 	status := &registration.Status
 	statusChanged := meta.SetStatusCondition(&status.Conditions, ready)
-	if validObservation {
+	if observedIPv4 != nil {
 		canonicalAddress := observedIPv4.String()
 		if status.LastResolvedAddress != canonicalAddress {
 			status.LastResolvedAddress = canonicalAddress

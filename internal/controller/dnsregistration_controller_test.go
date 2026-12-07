@@ -199,12 +199,13 @@ var _ = Describe("DNSRegistration Controller", func() {
 	configuredPoll := &metav1.Duration{
 		Duration: pollDelay,
 	}
-	DescribeTable("schedules the next check after an unchanged observation",
-		func(interval *metav1.Duration, expectedDelay time.Duration) {
+	DescribeTable("schedules the next check when status is already recorded",
+		func(interval *metav1.Duration, lookupErr error, expectedDelay time.Duration) {
 			registration := registrationFixture.DeepCopy()
 			registration.Spec.PollInterval = interval
 			manager := &fakeDNSManager{
 				resolvedAddress: desiredAddress,
+				lookupErr:       lookupErr,
 			}
 			reconciler := newReconciler(registration, manager)
 			_, err := reconciler.Reconcile(ctx, request)
@@ -214,7 +215,8 @@ var _ = Describe("DNSRegistration Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.RequeueAfter).To(Equal(expectedDelay))
 		},
-		Entry("with a poll interval", configuredPoll, pollDelay),
-		Entry("without a poll interval", (*metav1.Duration)(nil), noPollDelay),
+		Entry("after a match with a poll interval", configuredPoll, nil, pollDelay),
+		Entry("after a match without a poll interval", (*metav1.Duration)(nil), nil, noPollDelay),
+		Entry("after a failed lookup with a poll interval", configuredPoll, lookupFailure, pollDelay),
 	)
 })
