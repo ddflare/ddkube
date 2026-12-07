@@ -27,10 +27,11 @@ controller behavior.
    and the last successfully resolved IPv4. Check a match, a mismatch, and a
    failed lookup that preserves the previous observation. All three cases make
    zero calls to `Update` at this stage.
-3. **Watch owned ConfigMaps.** Use envtest with a running manager to check
-   that editing or deleting an owned ConfigMap refreshes the registration's
-   status. Confirm that an unrelated ConfigMap event does not enqueue the
-   registration.
+3. **Poll static records when configured.** Watch registrations for
+   reconciliation and use `pollInterval` to schedule further lookups.
+   Discover ConfigMap edits and deletion through `Resolve`. Keep ConfigMap
+   ownership for garbage collection. Check the requeue delay both with and
+   without an interval after the same observation is recorded again.
 
 ## One write and verification
 
@@ -57,10 +58,10 @@ controller behavior.
    address through confirmation or the deadline. Then reevaluate the current
    desired address with a fresh retry budget when it differs. Check the
    `A` to `B` to `A` case while the write to `B` is still pending.
-3. **Add dynamic address discovery and regular polling.** Select the desired
+3. **Add dynamic address discovery and lookup retries.** Select the desired
    IPv4 from the static field or public discovery. Check the dynamic default
-   interval, static polling when requested, and lookup failure requeues even
-   when a static registration omits `pollInterval`.
+   interval and lookup failure requeues even when a static registration
+   omits `pollInterval`.
 
 ## ddflare providers and the Secret watch
 

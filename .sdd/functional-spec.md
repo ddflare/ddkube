@@ -51,7 +51,9 @@ spec:
   poll interval, and credential reference can change.
 - `pollInterval` sets regular checks and has a minimum of `1m`. Dynamic
   registrations default to `15m`. Static registrations opt into regular
-  polling by setting it.
+  polling by setting it. With the field omitted, a healthy static
+  registration observes external changes only when another event triggers
+  reconciliation.
 
 ## Controller architecture
 
@@ -78,9 +80,9 @@ the registration. `Resolve` reads `data.address`. A missing ConfigMap yields
 an empty address and a successful lookup so the controller can reserve the
 first write. `Update` creates or updates the owned ConfigMap. The backend
 stores the address and can include `data.fqdn`. An existing ConfigMap must
-belong to the registration before the backend can use it. Owned ConfigMap
-events trigger reconciliation, so manual changes and deletion exercise the
-same verification flow.
+belong to the registration before the backend can use it. Like a change at
+an external DNS provider, a manual ConfigMap edit or deletion becomes visible
+to the controller on its next DNS lookup.
 
 Tests supply a constructor that returns a fake manager. The fake can
 return successive lookup results and record update calls. Tests can also
@@ -164,7 +166,9 @@ cases, verify with `Resolve` before the retry schedule permits a new attempt.
 - A DDNS registration uses only a Secret from its own namespace. A shared
   credential Secret update reconciles each registration that references it.
 - The ConfigMap manager creates the owned ConfigMap after a write reservation.
-  Manual changes and deletion trigger reconciliation through the owner watch.
+  A scheduled DNS lookup detects manual edits and deletion. Once verified,
+  a static registration with no `pollInterval` waits for a registration event
+  before checking DNS again.
 - An already-matching record becomes Ready without a write.
 - When two reconciles try to reserve a write using the same object version,
   only the successful reconcile calls the manager's `Update()`. A failed or
