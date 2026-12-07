@@ -55,11 +55,11 @@ spec:
 
 ## Controller architecture
 
-The reconciler uses a two-method interface for ddflare managers, the
-ConfigMap manager, and test fakes.
+The reconciler uses the two-method interface in `internal/dnsmanager` for
+ddflare managers, the ConfigMap manager, and test fakes.
 
 ```go
-type dnsManager interface {
+type Manager interface {
     Resolve(fqdn string) (string, error)
     Update(fqdn, address string) error
 }

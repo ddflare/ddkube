@@ -9,15 +9,15 @@ controller behavior.
 
 ## Shared manager and ConfigMap backend
 
-1. **Implement the ConfigMap manager.** Define `dnsManager` with `Resolve`
-   and `Update`. Bind the ConfigMap implementation to the reconcile context,
-   Kubernetes client, and registration. Use the registration's name and
-   namespace and require a controller owner reference to the registration's
-   UID. `Resolve` returns an empty address for a missing ConfigMap or
-   missing `data.address`. `Update` creates the owned ConfigMap or changes its
-   simulated record. Check missing and existing records, creation with a
-   controller owner reference, updates to owned records, and refusal to read
-   or write a same-name ConfigMap without the current registration as owner.
+1. **Implement the ConfigMap manager.** Define the `Manager` interface and
+   ConfigMap implementation in `internal/dnsmanager`. Bind the ConfigMap
+   manager to the reconcile context, Kubernetes client, and registration.
+   Use the registration's name and namespace and require a controller owner
+   reference to its UID. `Resolve` returns an empty address for a missing
+   ConfigMap or missing `data.address`. `Update` creates the owned ConfigMap
+   or changes its simulated record. Check missing and existing records,
+   creation with a controller owner reference, updates to owned records, and
+   refusal to use a same-name ConfigMap without the registration as owner.
 2. **Wire the constructor and observe static addresses.** Give the reconciler
    an injectable constructor that receives the context and registration on
    each reconcile. Wire the ConfigMap constructor in the normal manager startup
