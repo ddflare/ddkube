@@ -90,21 +90,13 @@ type CredentialsSecretReference struct {
 
 // DNSRegistrationStatus defines the observed state of DNSRegistration.
 type DNSRegistrationStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// LastResolvedAddress is the most recent IPv4 address observed for the registration.
+	// +optional
+	// +kubebuilder:validation:Format=ipv4
+	LastResolvedAddress string `json:"lastResolvedAddress,omitempty"`
 
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
-
-	// conditions represent the current state of the DNSRegistration resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// Conditions represent the current state of the DNSRegistration.
+	// Ready reports whether the observed address matches the desired address.
 	// +listType=map
 	// +listMapKey=type
 	// +optional

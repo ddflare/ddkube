@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"os"
@@ -37,6 +38,7 @@ import (
 
 	ddkubev1alpha1 "github.com/ddflare/ddkube/api/v1alpha1"
 	"github.com/ddflare/ddkube/internal/controller"
+	"github.com/ddflare/ddkube/internal/dnsmanager"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -182,9 +184,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	kubeClient := mgr.GetClient()
 	if err := (&controller.DNSRegistrationReconciler{
-		Client: mgr.GetClient(),
+		Client: kubeClient,
 		Scheme: mgr.GetScheme(),
+		NewDNSManager: func(ctx context.Context, registration *ddkubev1alpha1.DNSRegistration) (dnsmanager.Manager, error) {
+			return dnsmanager.NewConfigMap(ctx, kubeClient, registration), nil
+		},
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "dnsregistration")
 		os.Exit(1)

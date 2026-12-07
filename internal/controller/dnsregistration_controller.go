@@ -18,40 +18,84 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"net/netip"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	ddkubev1alpha1 "github.com/ddflare/ddkube/api/v1alpha1"
+	"github.com/ddflare/ddkube/internal/dnsmanager"
 )
 
 // DNSRegistrationReconciler reconciles a DNSRegistration object
 type DNSRegistrationReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+
+	// NewDNSManager initializes the backend for a registration on each reconcile.
+	NewDNSManager func(context.Context, *ddkubev1alpha1.DNSRegistration) (dnsmanager.Manager, error)
 }
 
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations/finalizers,verbs=update
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the DNSRegistration object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
+// Reconcile observes the DNS record for a static ConfigMap registration.
 func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = logf.FromContext(ctx)
+	registration := &ddkubev1alpha1.DNSRegistration{}
+	if err := r.Get(ctx, req.NamespacedName, registration); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !registration.DeletionTimestamp.IsZero() ||
+		registration.Spec.Provider.Type != ddkubev1alpha1.DNSProviderConfigMap ||
+		registration.Spec.Address == "" {
+		return ctrl.Result{}, nil
+	}
 
-	// TODO(user): your logic here
+	manager, err := r.NewDNSManager(ctx, registration)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("initialize DNS manager: %w", err)
+	}
 
-	return ctrl.Result{}, nil
+	observed, lookupErr := manager.Resolve(registration.Spec.FQDN)
+	ip, parseErr := netip.ParseAddr(observed)
+	validObservation := lookupErr == nil && parseErr == nil && ip.Is4()
+
+	ready := metav1.Condition{
+		Type:               "Ready",
+		ObservedGeneration: registration.Generation,
+	}
+	switch {
+	case lookupErr != nil:
+		ready.Status = metav1.ConditionUnknown
+		ready.Reason = "LookupFailed"
+		ready.Message = fmt.Sprintf("Could not resolve the DNS record: %v", lookupErr)
+	case validObservation && observed == registration.Spec.Address:
+		ready.Status = metav1.ConditionTrue
+		ready.Reason = "AddressMatches"
+		ready.Message = "Resolved address matches the desired IPv4 address"
+	default:
+		ready.Status = metav1.ConditionFalse
+		ready.Reason = "AddressMismatch"
+		ready.Message = "Resolved address does not match the desired IPv4 address"
+	}
+
+	status := &registration.Status
+	statusChanged := meta.SetStatusCondition(&status.Conditions, ready)
+	if validObservation && status.LastResolvedAddress != observed {
+		status.LastResolvedAddress = observed
+		statusChanged = true
+	}
+	if !statusChanged {
+		return ctrl.Result{}, nil
+	}
+
+	return ctrl.Result{}, r.Status().Update(ctx, registration)
 }
 
 // SetupWithManager sets up the controller with the Manager.

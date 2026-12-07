@@ -18,73 +18,154 @@ package controller
 
 import (
 	"context"
+	"errors"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	ddkubev1alpha1 "github.com/ddflare/ddkube/api/v1alpha1"
+	"github.com/ddflare/ddkube/internal/dnsmanager"
 )
 
+type fakeDNSManager struct {
+	resolvedAddress string
+	lookupErr       error
+	resolvedFQDN    string
+	updateCalls     int
+}
+
+func (m *fakeDNSManager) Resolve(fqdn string) (string, error) {
+	m.resolvedFQDN = fqdn
+	return m.resolvedAddress, m.lookupErr
+}
+
+func (m *fakeDNSManager) Update(_, _ string) error {
+	m.updateCalls++
+	return nil
+}
+
 var _ = Describe("DNSRegistration Controller", func() {
-	Context("When reconciling a resource", func() {
-		const (
-			resourceName      = "test-resource"
-			resourceNamespace = "default"
+	const (
+		desiredAddress         = "192.0.2.10"
+		driftedAddress         = "192.0.2.20"
+		previousAddress        = "192.0.2.30"
+		expectedMismatchReason = "AddressMismatch"
+		expectedUpdateCalls    = 0
+	)
+
+	registrationFixture := &ddkubev1alpha1.DNSRegistration{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "test-resource",
+			Namespace:  "default",
+			Generation: 3,
+		},
+		Spec: ddkubev1alpha1.DNSRegistrationSpec{
+			FQDN:     "test.example.com",
+			Address:  desiredAddress,
+			Provider: ddkubev1alpha1.DNSProvider{Type: ddkubev1alpha1.DNSProviderConfigMap},
+		},
+	}
+	request := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(registrationFixture)}
+	expectedFQDN := registrationFixture.Spec.FQDN
+	expectedObservedGeneration := registrationFixture.Generation
+	lookupFailure := errors.New("could not read ConfigMap")
+
+	newReconciler := func(registration *ddkubev1alpha1.DNSRegistration, manager dnsmanager.Manager) *DNSRegistrationReconciler {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(k8sClient.Scheme()).
+			WithStatusSubresource(registration).
+			WithObjects(registration).
+			Build()
+		return &DNSRegistrationReconciler{
+			Client: kubeClient,
+			NewDNSManager: func(context.Context, *ddkubev1alpha1.DNSRegistration) (dnsmanager.Manager, error) {
+				return manager, nil
+			},
+		}
+	}
+
+	type lookupInput struct {
+		address             string
+		err                 error
+		lastResolvedAddress string
+	}
+
+	type observation struct {
+		lastResolvedAddress string
+		ready               metav1.ConditionStatus
+		reason              string
+	}
+
+	DescribeTable("reports a static IPv4 observation without writing to the provider",
+		func(input lookupInput, expected observation) {
+			registration := registrationFixture.DeepCopy()
+			registration.Status.LastResolvedAddress = input.lastResolvedAddress
+			manager := &fakeDNSManager{
+				resolvedAddress: input.address,
+				lookupErr:       input.err,
+			}
+			reconciler := newReconciler(registration, manager)
+
+			_, err := reconciler.Reconcile(ctx, request)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(manager.resolvedFQDN).To(Equal(expectedFQDN))
+			Expect(manager.updateCalls).To(Equal(expectedUpdateCalls))
+
+			current := &ddkubev1alpha1.DNSRegistration{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+			Expect(current.Status.LastResolvedAddress).To(Equal(expected.lastResolvedAddress))
+			ready := meta.FindStatusCondition(current.Status.Conditions, "Ready")
+			Expect(ready).NotTo(BeNil())
+			Expect(ready.Status).To(Equal(expected.ready))
+			Expect(ready.Reason).To(Equal(expected.reason))
+			Expect(ready.ObservedGeneration).To(Equal(expectedObservedGeneration))
+		},
+		Entry("when the address matches",
+			lookupInput{address: desiredAddress},
+			observation{lastResolvedAddress: desiredAddress, ready: metav1.ConditionTrue, reason: "AddressMatches"}),
+		Entry("when the address differs",
+			lookupInput{address: driftedAddress},
+			observation{lastResolvedAddress: driftedAddress, ready: metav1.ConditionFalse, reason: expectedMismatchReason}),
+		Entry("when the lookup fails and returns an address",
+			lookupInput{address: desiredAddress, err: lookupFailure, lastResolvedAddress: previousAddress},
+			observation{lastResolvedAddress: previousAddress, ready: metav1.ConditionUnknown, reason: "LookupFailed"}),
+		Entry("when the record is missing",
+			lookupInput{lastResolvedAddress: previousAddress},
+			observation{lastResolvedAddress: previousAddress, ready: metav1.ConditionFalse, reason: expectedMismatchReason}),
+		Entry("when the record does not contain an IPv4 address",
+			lookupInput{address: "2001:db8::1", lastResolvedAddress: previousAddress},
+			observation{lastResolvedAddress: previousAddress, ready: metav1.ConditionFalse, reason: expectedMismatchReason}),
+	)
+
+	Context("when the observation is already recorded", func() {
+		var (
+			reconciler      *DNSRegistrationReconciler
+			expectedVersion string
 		)
 
-		ctx := context.Background()
-
-		registrationFixture := &ddkubev1alpha1.DNSRegistration{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      resourceName,
-				Namespace: resourceNamespace,
-			},
-			Spec: ddkubev1alpha1.DNSRegistrationSpec{
-				FQDN:     "test.example.com",
-				Provider: ddkubev1alpha1.DNSProvider{Type: ddkubev1alpha1.DNSProviderConfigMap},
-			},
-		}
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: resourceNamespace,
-		}
-		request := reconcile.Request{NamespacedName: typeNamespacedName}
-		expectedReconcileError := BeNil()
-		dnsregistration := &ddkubev1alpha1.DNSRegistration{}
-
 		BeforeEach(func() {
-			By("creating the custom resource for the Kind DNSRegistration")
-			err := k8sClient.Get(ctx, typeNamespacedName, dnsregistration)
-			if err != nil && errors.IsNotFound(err) {
-				Expect(k8sClient.Create(ctx, registrationFixture.DeepCopy())).To(Succeed())
-			}
-		})
-
-		AfterEach(func() {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			resource := &ddkubev1alpha1.DNSRegistration{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
+			reconciler = newReconciler(registrationFixture.DeepCopy(), &fakeDNSManager{resolvedAddress: desiredAddress})
+			_, err := reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
 
-			By("Cleanup the specific resource instance DNSRegistration")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			current := &ddkubev1alpha1.DNSRegistration{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+			expectedVersion = current.ResourceVersion
 		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &DNSRegistrationReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
 
-			_, err := controllerReconciler.Reconcile(ctx, request)
-			Expect(err).To(expectedReconcileError)
-			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
-			// Example: If you expect a certain status condition after reconciliation, verify it here.
+		It("keeps the registration resource version", func() {
+			_, err := reconciler.Reconcile(ctx, request)
+
+			Expect(err).NotTo(HaveOccurred())
+			current := &ddkubev1alpha1.DNSRegistration{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+			Expect(current.ResourceVersion).To(Equal(expectedVersion))
 		})
 	})
 })
