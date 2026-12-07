@@ -39,10 +39,74 @@ spec:
           spec:
             description: spec defines the desired state of DNSRegistration
             properties:
-              foo:
-                description: foo is an example field of DNSRegistration. Edit dnsregistration_types.go
-                  to remove/update
+              address:
+                description: Address is a static IPv4 address. Omit it to use the
+                  controller's public IPv4.
+                format: ipv4
+                minLength: 1
                 type: string
+              fqdn:
+                description: FQDN is the immutable hostname whose address the registration
+                  maintains.
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: fqdn is immutable
+                  rule: self == oldSelf
+              pollInterval:
+                description: |-
+                  PollInterval sets the interval between regular checks and must be at least one minute.
+                  Dynamic registrations use 15 minutes by default. Static registrations set this field to opt in to regular checks.
+                type: string
+                x-kubernetes-validations:
+                - message: pollInterval must be at least 1m
+                  rule: duration(self) >= duration('1m')
+              provider:
+                description: Provider selects the backend for the registration.
+                properties:
+                  credentialsSecretRef:
+                    description: |-
+                      CredentialsSecretRef names the provider credentials Secret in the registration's namespace.
+                      DDNS providers require this reference.
+                    properties:
+                      name:
+                        description: Name is the name of the credentials Secret.
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  endpoint:
+                    description: |-
+                      Endpoint is an immutable, provider-specific endpoint override for DDNS providers.
+                      ddflare validates the value for the selected provider. ConfigMap ignores it.
+                    type: string
+                  type:
+                    description: Type selects the ConfigMap simulator or a DDNS provider.
+                      It is immutable.
+                    enum:
+                    - ConfigMap
+                    - Cloudflare
+                    - Dyn
+                    - NoIP
+                    type: string
+                    x-kubernetes-validations:
+                    - message: provider type is immutable
+                      rule: self == oldSelf
+                required:
+                - type
+                type: object
+                x-kubernetes-validations:
+                - fieldPath: .credentialsSecretRef
+                  message: credentialsSecretRef is required for DDNS providers
+                  rule: self.type == 'ConfigMap' || has(self.credentialsSecretRef)
+                - fieldPath: .endpoint
+                  message: provider endpoint is immutable
+                  rule: has(self.endpoint) == has(oldSelf.endpoint) && (!has(self.endpoint)
+                    || self.endpoint == oldSelf.endpoint)
+            required:
+            - fqdn
+            - provider
             type: object
           status:
             description: status defines the observed state of DNSRegistration
