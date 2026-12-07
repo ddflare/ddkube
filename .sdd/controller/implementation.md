@@ -18,15 +18,15 @@ controller behavior.
    or changes its simulated record. Check missing and existing records,
    creation with a controller owner reference, updates to owned records, and
    refusal to use a same-name ConfigMap without the registration as owner.
-2. **Wire the constructor and observe static addresses.** Give the reconciler
-   an injectable constructor that receives the context and registration on
-   each reconcile. Wire the ConfigMap constructor in the normal manager startup
-   and inject a fake in reconciler tests. Add ConfigMap read permissions for
-   the manager's cached client. For static ConfigMap registrations, compare
-   `Resolve` with the desired IPv4 and report `Ready` with `observedGeneration`
-   and the last successfully resolved IPv4. Check a match, a mismatch, and a
-   failed lookup that preserves the previous observation. All three cases make
-   zero calls to `Update` at this stage.
+2. **Select the manager and observe static addresses.** Use a helper from
+   `Reconcile` to initialize the manager for the registration's provider
+   type. Test provider selection with a fake Kubernetes client. Add ConfigMap
+   read permissions for the manager's cached client. For static ConfigMap
+   registrations, compare the address from `Resolve` with the desired IPv4
+   and report `Ready` with `observedGeneration` and the last
+   successfully resolved IPv4. Check a match, a mismatch, and a failed lookup
+   that preserves the previous observation. All three cases make zero calls
+   to `Update` at this stage.
 3. **Poll static records when configured.** Watch registrations for
    reconciliation and use `pollInterval` to schedule further lookups.
    Discover ConfigMap edits and deletion through `Resolve`. Keep ConfigMap
@@ -66,10 +66,10 @@ controller behavior.
 ## ddflare providers and the Secret watch
 
 1. **Wire the ddflare constructor and endpoint guard.** Pass provider settings
-   and same-namespace credentials through the shared constructor. Check that
-   custom endpoints require operator opt-in before any credentials Secret read
-   or provider initialization. Cover provider selection and configuration
-   errors offline.
+   and same-namespace credentials to the selected provider constructor. Check
+   that custom endpoints require operator opt-in before any credentials Secret
+   read or provider initialization. Cover provider selection and
+   configuration errors offline.
 2. **Watch referenced Secrets.** Index registrations by their credential
    reference and enqueue them on relevant Secret changes. Check that updating
    a shared Secret reconciles every referencing registration in its namespace

@@ -67,9 +67,10 @@ type Manager interface {
 }
 ```
 
-The reconciler receives a constructor function and creates an initialized
-manager on each reconcile. For DDNS providers, it reads the referenced Secret
-and passes the provider name, credentials, and optional endpoint to ddflare.
+`Reconcile` calls a helper to initialize the manager for the registration's
+provider type.
+For DDNS providers, it reads the referenced Secret and passes the provider
+name, credentials, and optional endpoint to ddflare.
 ddflare selects and initializes the provider. Changes to the referenced Secret
 trigger reconciliation, so rotation supplies fresh credentials while the
 registration's status carries verification state across reconciles and restarts.
@@ -84,9 +85,8 @@ belong to the registration before the backend can use it. Like a change at
 an external DNS provider, a manual ConfigMap edit or deletion becomes visible
 to the controller on its next DNS lookup.
 
-Tests supply a constructor that returns a fake manager. The fake can
-return successive lookup results and record update calls. Tests can also
-inspect the configuration passed to the constructor.
+Controller tests exercise provider selection and status updates through the
+ConfigMap backend with a fake Kubernetes client.
 
 ## Status and provider boundary
 
