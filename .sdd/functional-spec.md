@@ -97,51 +97,50 @@ manager instances and reflect genuine record changes.
 
 - `status.lastResolvedAddress` holds the most recent IPv4 returned by
   `Resolve`. A failed lookup preserves that observation.
-- `status.pendingUpdate` holds the attempted `address`, `attemptedAt`
-  timestamp, and `attempts` count. ddkube saves them before calling `Update`
-  and retains the attempt history while the update remains unresolved.
+- `status.pendingUpdate` holds the `address` and `attemptedAt` timestamp of
+  a reserved write. ddkube saves it before calling `Update` and keeps it
+  until a lookup confirms the attempted address or a retry replaces it.
 - The `Ready` condition includes `observedGeneration`. `Ready=True`
   requires a successful `Resolve` that confirms the current desired IPv4.
   Other DNS clients may still have older cached answers. A transient lookup
   failure sets `Ready=Unknown`.
 - A successful lookup showing a mismatch sets `Ready=False`. A lookup that
   matches the desired address also sets `Ready=False` while a write to a
-  different address is still within its verification window.
+  different address still needs verification.
 
 ## Update and verification
 
-1. Compare the current desired IPv4 with `Resolve`. A confirmed mismatch
-   allows a write when the retry schedule permits. Save the reservation in
-   status before sending it.
-2. Verify at **10s, 30s, 1m, 2m, 5m, 10m, and 15m**. All offsets are
-   relative to `attemptedAt`. A late reconcile checks once and schedules the
-   next future checkpoint if the window is still open. The same 15-minute
-   window applies after an `Update` success, an error, or a lost response.
-   Report any returned write error in status and continue verifying.
+1. Compare the current desired IPv4 with `Resolve`. A successful lookup
+   showing a missing record or a different address allows an initial write.
+   Save the reservation in status before sending it.
+2. Schedule the first verification at `attemptedAt + 1m`, including after
+   an `Update` error or an interrupted reconcile. Log a returned write error,
+   report it in `Ready`, and continue verifying. Later lookups update `Ready`
+   with their result. Before the first check is due, reconciliation waits
+   for the remaining time. Spec, annotation, and label changes trigger
+   reconciliation. Status-only updates are filtered out.
 3. When `Resolve` confirms the attempted address, clear the pending update
-   and compare the observation with the latest desired IPv4. If the desired
-   address changes while a write is pending, wait for confirmation or the
-   deadline before starting a new attempt. At that point, a successful lookup
-   matching the latest desired address clears any unresolved attempt and sets
-   `Ready=True`. A mismatch for a changed desired IPv4 gets a fresh write
-   budget.
-4. If verification times out, report the timeout and wait **5m, 1h, 6h,
-   1d, or 2d** before the next eligible write for the same desired address.
-   Backoff starts at the 15-minute deadline, even if the deadline lookup
-   fails. A failed lookup preserves the last successful observation and the
-   attempt history. Each retry requires a fresh successful lookup that still
-   shows a mismatch. Allow **one initial write and up to five retries** per
-   unresolved cycle.
-5. During backoff and after retry exhaustion, continue read-only checks
-   using `spec.pollInterval` or `15m` if omitted. Check sooner if the next
-   write becomes eligible first. This applies to static registrations while
-   an update is unresolved. A late match for the desired address restores
-   readiness.
-6. Transient lookup failures keep the current verification or retry schedule
-   active. Outside those schedules, retry the lookup using `spec.pollInterval`
-   or `15m` if omitted, including for static registrations. Report
-   configuration errors in status and wait for a corrective registration or
-   Secret event.
+   if it is still desired. If the desired address changed, the same
+   observation allows a fresh reservation for the new address. If the
+   lookup fails or the attempted address is still unconfirmed, keep the
+   pending update and continue checking at the regular polling interval.
+   Static registrations without `pollInterval` check every minute while an
+   update is pending.
+
+### Write retries
+
+The retry step will add `spec.updateCooldown`, defaulting to **5m** from
+`attemptedAt`. On the first poll at or after the cooldown that successfully
+resolves a mismatch, atomically replace the pending update before sending a
+retry. A failed lookup preserves the pending update and the last successful
+observation. If the desired address changed and the lookup matches it when
+the cooldown has elapsed, clear the reservation and report `Ready=True`.
+Retry limits and increasing backoff are post-MVP work.
+
+The lookup retry step will also schedule transient lookup failures outside
+verification using `spec.pollInterval` or `15m` if omitted. Report
+configuration errors in status and wait for a corrective registration or
+Secret event.
 
 ### Reserving a provider write
 
@@ -174,17 +173,15 @@ cases, verify with `Resolve` before the retry schedule permits a new attempt.
   only the successful reconcile calls the manager's `Update()`. A failed or
   timed-out reservation causes zero calls from that reconcile.
 - A successful write with delayed visibility, a returned write error, and a
-  lost write response each use the same attempt-relative verification window.
-- Restarts preserve the attempt-relative verification and retry schedule.
+  lost write response each get a first verification at `attemptedAt + 1m`.
+- A restart continues verification from the saved reservation.
 - After a write to `B` is reserved, the desired address changes back to `A`.
-  A lookup still showing `A` leaves `Ready=False` while the earlier attempt
-  is in its verification window.
-- A desired-IP change waits for verification or the previous deadline,
-  then starts a fresh cycle if the current address still differs.
-- A failed deadline lookup preserves the last successful IPv4 and the
-  pending attempt. Backoff still starts at the deadline, and readiness is
-  `Unknown` until a later observation.
-- Retry exhaustion pauses writes while timed checks can detect late recovery.
+  A lookup still showing `A` before the cooldown elapses leaves
+  `Ready=False` while the earlier attempt is still pending.
+- A failed verification lookup preserves the last successful IPv4 and the
+  pending update. Readiness is `Unknown` until a later observation.
+- A poll before the cooldown elapses cannot retry an unresolved write.
+  After the cooldown, a successful mismatch can reserve a retry.
 - Invalid credentials are reported, and correcting the Secret resumes
   reconciliation.
 - A static registration with no `pollInterval` retries after a transient

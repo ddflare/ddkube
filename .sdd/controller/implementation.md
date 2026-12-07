@@ -35,30 +35,23 @@ controller behavior.
 
 ## One write and verification
 
-1. **Reserve and send the initial write.** Add `status.pendingUpdate` and
-   persist it with an optimistic concurrency check before calling `Update`.
-   Add ConfigMap write permissions with this change. Check that a known
-   mismatch permits one call only after reservation and that a conflict or
-   failed status write permits zero calls. While a reservation exists, another
-   reconcile must leave it in place.
-2. **Verify the reserved write.** Use `attemptedAt` for the verification
-   checkpoints and clear the reservation once `Resolve` confirms the attempted
-   address. Use a fake manager and a controllable clock to check delayed
-   visibility, returned write errors, and a reconcile resuming an existing
-   reservation after restart or a lost response.
+1. **Reserve, send, and verify the initial write.** Add `status.pendingUpdate`
+   and ConfigMap write permissions. Persist the reservation with an
+   optimistic concurrency check before calling `Update`. Check that a
+   missing or mismatched record permits a write after reservation and that a
+   status write error permits zero calls. Check once at `attemptedAt + 1m`,
+   then at the polling interval while the update is pending. Clear the
+   reservation once `Resolve` confirms the attempted address, or reserve the
+   new desired address if it changed. Exercise the ConfigMap backend with a
+   fake Kubernetes client and preexisting reservations.
 
 ## Retries and recovery
 
-1. **Add backoff, retry limits, and late recovery.** Anchor backoff to the
-   verification deadline and require a fresh successful mismatch before each
-   retry of the same desired address. Check deadline lookup failures,
-   exhaustion after five retries, and recovery on a late match during
-   read-only checks.
-2. **Handle desired IPv4 changes across attempts.** Keep verifying a reserved
-   address through confirmation or the deadline. Then reevaluate the current
-   desired address with a fresh retry budget when it differs. Check the
-   `A` to `B` to `A` case while the write to `B` is still pending.
-3. **Add dynamic address discovery and lookup retries.** Select the desired
+1. **Add an update cooldown.** Default to five minutes between unresolved
+   writes. At or after the cooldown, require a fresh successful mismatch and
+   atomically replace the reservation before retrying. Check failed lookups
+   and the `A` to `B` to `A` case while the write to `B` is still pending.
+2. **Add dynamic address discovery and lookup retries.** Select the desired
    IPv4 from the static field or public discovery. Check the dynamic default
    interval and lookup failure requeues even when a static registration
    omits `pollInterval`.
