@@ -8,4 +8,14 @@ layout:
 - go.kubebuilder.io/v4
 projectName: ddkube
 repo: github.com/ddflare/ddkube
+resources:
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: ddflare.org
+  group: ddkube
+  kind: DNSRegistration
+  path: github.com/ddflare/ddkube/api/v1alpha1
+  version: v1alpha1
 version: "3"

@@ -1,0 +1,9 @@
+apiVersion: ddkube.ddflare.org/v1alpha1
+kind: DNSRegistration
+metadata:
+  labels:
+    app.kubernetes.io/name: ddkube
+    app.kubernetes.io/managed-by: kustomize
+  name: dnsregistration-sample
+spec:
+  # TODO(user): Add fields here

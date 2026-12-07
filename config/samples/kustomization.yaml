@@ -1,0 +1,4 @@
+## Append samples of your project ##
+resources:
+- ddkube_v1alpha1_dnsregistration.yaml
+# +kubebuilder:scaffold:manifestskustomizesamples
