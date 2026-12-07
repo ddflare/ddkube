@@ -7,10 +7,10 @@ and commit boundaries. Review and verify each change before committing it.
 1. Review the functional spec.
 2. Scaffold the project.
 3. Define the registration API and validation.
-4. Add the shared manager and ConfigMap backend.
-5. Reserve and verify one write.
-6. Add retries and recovery.
-7. Wire ddflare providers and the Secret watch.
+4. [Add the shared manager and ConfigMap backend](controller/implementation.md#shared-manager-and-configmap-backend).
+5. [Reserve and verify one write](controller/implementation.md#one-write-and-verification).
+6. [Add retries and recovery](controller/implementation.md#retries-and-recovery).
+7. [Wire ddflare providers and the Secret watch](controller/implementation.md#ddflare-providers-and-the-secret-watch).
 
 Write user-facing documentation in `docs/` alongside the MVP.
 
