@@ -58,18 +58,26 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, nil
 	}
 
+	return r.reconcileAddress(ctx, registration, manager)
+}
+
+func (r *DNSRegistrationReconciler) reconcileAddress(
+	ctx context.Context,
+	registration *ddkubev1alpha1.DNSRegistration,
+	manager dnsmanager.Manager,
+) (ctrl.Result, error) {
 	observedIPv4, lookupErr := resolveIPv4(manager, registration.Spec.FQDN)
 	if lookupErr != nil {
-		ready := metav1.Condition{
-			Type:               "Ready",
-			ObservedGeneration: registration.Generation,
-			Status:             metav1.ConditionUnknown,
-			Reason:             "LookupFailed",
-			Message:            fmt.Sprintf("Could not resolve the DNS record: %v", lookupErr),
-		}
-		return r.saveStatus(ctx, registration, ready, nil)
+		return r.saveLookupFailure(ctx, registration, lookupErr)
 	}
+	return r.reconcileObservedAddress(ctx, registration, observedIPv4)
+}
 
+func (r *DNSRegistrationReconciler) reconcileObservedAddress(
+	ctx context.Context,
+	registration *ddkubev1alpha1.DNSRegistration,
+	observedIPv4 net.IP,
+) (ctrl.Result, error) {
 	desiredIPv4 := parseIPv4(registration.Spec.Address)
 	ready := readyConditionForIPv4(observedIPv4, desiredIPv4, registration.Generation)
 	return r.saveStatus(ctx, registration, ready, observedIPv4)
@@ -115,6 +123,21 @@ func readyConditionForIPv4(observed, desired net.IP, generation int64) metav1.Co
 		ready.Message = "Resolved address matches the desired IPv4 address"
 	}
 	return ready
+}
+
+func (r *DNSRegistrationReconciler) saveLookupFailure(
+	ctx context.Context,
+	registration *ddkubev1alpha1.DNSRegistration,
+	lookupErr error,
+) (ctrl.Result, error) {
+	ready := metav1.Condition{
+		Type:               "Ready",
+		ObservedGeneration: registration.Generation,
+		Status:             metav1.ConditionUnknown,
+		Reason:             "LookupFailed",
+		Message:            fmt.Sprintf("Could not resolve the DNS record: %v", lookupErr),
+	}
+	return r.saveStatus(ctx, registration, ready, nil)
 }
 
 func (r *DNSRegistrationReconciler) saveStatus(
