@@ -19,11 +19,11 @@ package controller
 import (
 	"context"
 	"fmt"
-	"net/netip"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	netutils "k8s.io/utils/net"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -63,8 +63,11 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	observed, lookupErr := manager.Resolve(registration.Spec.FQDN)
-	ip, parseErr := netip.ParseAddr(observed)
-	validObservation := lookupErr == nil && parseErr == nil && ip.Is4()
+	// The CRD accepts IPv4 addresses with leading zeros (192.000.002.010)
+	// and IPv4-mapped addresses (::ffff:192.0.2.10). Both represent 192.0.2.10.
+	observedIPv4 := netutils.ParseIPSloppy(observed).To4()
+	desiredIPv4 := netutils.ParseIPSloppy(registration.Spec.Address).To4()
+	validObservation := lookupErr == nil && observedIPv4 != nil
 
 	ready := metav1.Condition{
 		Type:               "Ready",
@@ -75,7 +78,7 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		ready.Status = metav1.ConditionUnknown
 		ready.Reason = "LookupFailed"
 		ready.Message = fmt.Sprintf("Could not resolve the DNS record: %v", lookupErr)
-	case validObservation && observed == registration.Spec.Address:
+	case validObservation && observedIPv4.Equal(desiredIPv4):
 		ready.Status = metav1.ConditionTrue
 		ready.Reason = "AddressMatches"
 		ready.Message = "Resolved address matches the desired IPv4 address"
@@ -87,9 +90,12 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	status := &registration.Status
 	statusChanged := meta.SetStatusCondition(&status.Conditions, ready)
-	if validObservation && status.LastResolvedAddress != observed {
-		status.LastResolvedAddress = observed
-		statusChanged = true
+	if validObservation {
+		canonicalAddress := observedIPv4.String()
+		if status.LastResolvedAddress != canonicalAddress {
+			status.LastResolvedAddress = canonicalAddress
+			statusChanged = true
+		}
 	}
 	if !statusChanged {
 		return ctrl.Result{}, nil

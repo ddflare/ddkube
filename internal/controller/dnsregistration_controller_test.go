@@ -54,6 +54,8 @@ var _ = Describe("DNSRegistration Controller", func() {
 		desiredAddress         = "192.0.2.10"
 		driftedAddress         = "192.0.2.20"
 		previousAddress        = "192.0.2.30"
+		paddedAddress          = "192.000.002.010"
+		mappedAddress          = "::ffff:192.0.2.10"
 		expectedMismatchReason = "AddressMismatch"
 		expectedUpdateCalls    = 0
 	)
@@ -90,6 +92,7 @@ var _ = Describe("DNSRegistration Controller", func() {
 	}
 
 	type lookupInput struct {
+		desiredAddress      string
 		address             string
 		err                 error
 		lastResolvedAddress string
@@ -101,9 +104,16 @@ var _ = Describe("DNSRegistration Controller", func() {
 		reason              string
 	}
 
+	matchingObservation := observation{
+		lastResolvedAddress: desiredAddress,
+		ready:               metav1.ConditionTrue,
+		reason:              "AddressMatches",
+	}
+
 	DescribeTable("reports a static IPv4 observation without writing to the provider",
 		func(input lookupInput, expected observation) {
 			registration := registrationFixture.DeepCopy()
+			registration.Spec.Address = input.desiredAddress
 			registration.Status.LastResolvedAddress = input.lastResolvedAddress
 			manager := &fakeDNSManager{
 				resolvedAddress: input.address,
@@ -127,19 +137,31 @@ var _ = Describe("DNSRegistration Controller", func() {
 			Expect(ready.ObservedGeneration).To(Equal(expectedObservedGeneration))
 		},
 		Entry("when the address matches",
-			lookupInput{address: desiredAddress},
-			observation{lastResolvedAddress: desiredAddress, ready: metav1.ConditionTrue, reason: "AddressMatches"}),
+			lookupInput{desiredAddress: desiredAddress, address: desiredAddress},
+			matchingObservation),
+		Entry("when the desired address has leading zeros",
+			lookupInput{desiredAddress: paddedAddress, address: desiredAddress},
+			matchingObservation),
+		Entry("when the observed address has leading zeros",
+			lookupInput{desiredAddress: desiredAddress, address: paddedAddress},
+			matchingObservation),
+		Entry("when the desired address is IPv4-mapped",
+			lookupInput{desiredAddress: mappedAddress, address: desiredAddress},
+			matchingObservation),
+		Entry("when the observed address is IPv4-mapped",
+			lookupInput{desiredAddress: desiredAddress, address: mappedAddress},
+			matchingObservation),
 		Entry("when the address differs",
-			lookupInput{address: driftedAddress},
+			lookupInput{desiredAddress: desiredAddress, address: driftedAddress},
 			observation{lastResolvedAddress: driftedAddress, ready: metav1.ConditionFalse, reason: expectedMismatchReason}),
 		Entry("when the lookup fails and returns an address",
-			lookupInput{address: desiredAddress, err: lookupFailure, lastResolvedAddress: previousAddress},
+			lookupInput{desiredAddress: desiredAddress, address: desiredAddress, err: lookupFailure, lastResolvedAddress: previousAddress},
 			observation{lastResolvedAddress: previousAddress, ready: metav1.ConditionUnknown, reason: "LookupFailed"}),
 		Entry("when the record is missing",
-			lookupInput{lastResolvedAddress: previousAddress},
+			lookupInput{desiredAddress: desiredAddress, lastResolvedAddress: previousAddress},
 			observation{lastResolvedAddress: previousAddress, ready: metav1.ConditionFalse, reason: expectedMismatchReason}),
 		Entry("when the record does not contain an IPv4 address",
-			lookupInput{address: "2001:db8::1", lastResolvedAddress: previousAddress},
+			lookupInput{desiredAddress: desiredAddress, address: "2001:db8::192.0.2.10", lastResolvedAddress: previousAddress},
 			observation{lastResolvedAddress: previousAddress, ready: metav1.ConditionFalse, reason: expectedMismatchReason}),
 	)
 
