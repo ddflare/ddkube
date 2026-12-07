@@ -1,4 +1,6 @@
 ## Append samples of your project ##
 resources:
 - ddkube_v1alpha1_dnsregistration.yaml
+- ddkube_v1alpha1_dnsregistration_cloudflare.yaml
+- ddkube_v1alpha1_dnsregistration_noip.yaml
 # +kubebuilder:scaffold:manifestskustomizesamples

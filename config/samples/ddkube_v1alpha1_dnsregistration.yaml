@@ -6,4 +6,7 @@ metadata:
     app.kubernetes.io/managed-by: kustomize
   name: dnsregistration-sample
 spec:
-  # TODO(user): Add fields here
+  fqdn: demo.example.com
+  address: 192.0.2.10
+  provider:
+    type: ConfigMap

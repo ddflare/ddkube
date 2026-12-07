@@ -1,0 +1,15 @@
+apiVersion: ddkube.ddflare.org/v1alpha1
+kind: DNSRegistration
+metadata:
+  labels:
+    app.kubernetes.io/name: ddkube
+    app.kubernetes.io/managed-by: kustomize
+  name: dnsregistration-cloudflare-sample
+spec:
+  fqdn: home.example.com
+  address: 192.0.2.10
+  provider:
+    type: Cloudflare
+    credentialsSecretRef:
+      name: cloudflare-credentials
+  pollInterval: 5m

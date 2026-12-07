@@ -39,12 +39,16 @@ spec:
   and `NoIP`. DDNS providers require `provider.credentialsSecretRef.name`,
   which refers to a Secret in the registration's namespace. ConfigMap
   registrations can omit the Secret reference.
-- DDNS providers can set `provider.endpoint`. ddkube passes provider settings
-  to ddflare, which owns credential validation, endpoint rules, and record
-  requirements such as DNS-only mode for Cloudflare.
-- The FQDN, provider type, and provider endpoint are immutable. Use a new
-  registration for a different target. The address, poll interval, and
-  credential reference can change.
+- ConfigMap ignores `provider.endpoint` whether present or omitted. DDNS
+  providers use their built-in endpoint when the field is omitted. Custom
+  endpoints are disabled by default and require explicit operator approval
+  through controller configuration. Define this guard when wiring ddflare
+  providers and check it before reading the credentials Secret or initializing
+  the provider. ddflare owns credential validation, provider-specific endpoint
+  rules, and record requirements such as DNS-only mode for Cloudflare.
+- The FQDN and provider type are immutable. The endpoint is also immutable for
+  DDNS providers. Use a new registration for a different target. The address,
+  poll interval, and credential reference can change.
 - `pollInterval` sets regular checks and has a minimum of `1m`. Dynamic
   registrations default to `15m`. Static registrations opt into regular
   polling by setting it.

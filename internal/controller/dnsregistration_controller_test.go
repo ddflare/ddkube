@@ -39,24 +39,29 @@ var _ = Describe("DNSRegistration Controller", func() {
 
 		ctx := context.Background()
 
+		registrationFixture := &ddkubev1alpha1.DNSRegistration{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      resourceName,
+				Namespace: resourceNamespace,
+			},
+			Spec: ddkubev1alpha1.DNSRegistrationSpec{
+				FQDN:     "test.example.com",
+				Provider: ddkubev1alpha1.DNSProvider{Type: ddkubev1alpha1.DNSProviderConfigMap},
+			},
+		}
 		typeNamespacedName := types.NamespacedName{
 			Name:      resourceName,
 			Namespace: resourceNamespace,
 		}
+		request := reconcile.Request{NamespacedName: typeNamespacedName}
+		expectedReconcileError := BeNil()
 		dnsregistration := &ddkubev1alpha1.DNSRegistration{}
 
 		BeforeEach(func() {
 			By("creating the custom resource for the Kind DNSRegistration")
 			err := k8sClient.Get(ctx, typeNamespacedName, dnsregistration)
 			if err != nil && errors.IsNotFound(err) {
-				resource := &ddkubev1alpha1.DNSRegistration{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: resourceNamespace,
-					},
-					// TODO(user): Specify other spec details if needed.
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+				Expect(k8sClient.Create(ctx, registrationFixture.DeepCopy())).To(Succeed())
 			}
 		})
 
@@ -76,10 +81,8 @@ var _ = Describe("DNSRegistration Controller", func() {
 				Scheme: k8sClient.Scheme(),
 			}
 
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
+			_, err := controllerReconciler.Reconcile(ctx, request)
+			Expect(err).To(expectedReconcileError)
 			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
 			// Example: If you expect a certain status condition after reconciliation, verify it here.
 		})

@@ -1,0 +1,13 @@
+apiVersion: ddkube.ddflare.org/v1alpha1
+kind: DNSRegistration
+metadata:
+  labels:
+    app.kubernetes.io/name: ddkube
+    app.kubernetes.io/managed-by: kustomize
+  name: dnsregistration-noip-sample
+spec:
+  fqdn: home.example.net
+  provider:
+    type: NoIP
+    credentialsSecretRef:
+      name: noip-credentials

@@ -26,14 +26,66 @@ import (
 
 // DNSRegistrationSpec defines the desired state of DNSRegistration
 type DNSRegistrationSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
+	// FQDN is the immutable hostname whose address the registration maintains.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="fqdn is immutable"
+	FQDN string `json:"fqdn"`
 
-	// foo is an example field of DNSRegistration. Edit dnsregistration_types.go to remove/update
+	// Address is a static IPv4 address. Omit it to use the controller's public IPv4.
 	// +optional
-	Foo *string `json:"foo,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:Format=ipv4
+	Address string `json:"address,omitempty"`
+
+	// Provider selects the backend for the registration.
+	// +required
+	Provider DNSProvider `json:"provider"`
+
+	// PollInterval sets the interval between regular checks and must be at least one minute.
+	// Dynamic registrations use 15 minutes by default. Static registrations set this field to opt in to regular checks.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="pollInterval must be at least 1m"
+	PollInterval *metav1.Duration `json:"pollInterval,omitempty"`
+}
+
+// DNSProviderType identifies the backend that maintains a registration.
+type DNSProviderType string
+
+const (
+	DNSProviderConfigMap  DNSProviderType = "ConfigMap"
+	DNSProviderCloudflare DNSProviderType = "Cloudflare"
+	DNSProviderDyn        DNSProviderType = "Dyn"
+	DNSProviderNoIP       DNSProviderType = "NoIP"
+)
+
+// DNSProvider selects where the address is maintained and how to connect.
+// +kubebuilder:validation:XValidation:rule="self.type == 'ConfigMap' || has(self.credentialsSecretRef)",fieldPath=".credentialsSecretRef",message="credentialsSecretRef is required for DDNS providers"
+// +kubebuilder:validation:XValidation:rule="has(self.endpoint) == has(oldSelf.endpoint) && (!has(self.endpoint) || self.endpoint == oldSelf.endpoint)",fieldPath=".endpoint",message="provider endpoint is immutable"
+type DNSProvider struct {
+	// Type selects the ConfigMap simulator or a DDNS provider. It is immutable.
+	// +required
+	// +kubebuilder:validation:Enum=ConfigMap;Cloudflare;Dyn;NoIP
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="provider type is immutable"
+	Type DNSProviderType `json:"type"`
+
+	// CredentialsSecretRef names the provider credentials Secret in the registration's namespace.
+	// DDNS providers require this reference.
+	// +optional
+	CredentialsSecretRef *CredentialsSecretReference `json:"credentialsSecretRef,omitempty"`
+
+	// Endpoint is an immutable, provider-specific endpoint override for DDNS providers.
+	// ddflare validates the value for the selected provider. ConfigMap ignores it.
+	// +optional
+	Endpoint *string `json:"endpoint,omitempty"`
+}
+
+// CredentialsSecretReference identifies a Secret in the registration's namespace.
+type CredentialsSecretReference struct {
+	// Name is the name of the credentials Secret.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
 }
 
 // DNSRegistrationStatus defines the observed state of DNSRegistration.
