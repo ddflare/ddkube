@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -190,4 +191,30 @@ var _ = Describe("DNSRegistration Controller", func() {
 			Expect(current.ResourceVersion).To(Equal(expectedVersion))
 		})
 	})
+
+	const (
+		pollDelay                 = 5 * time.Minute
+		noPollDelay time.Duration = 0
+	)
+	configuredPoll := &metav1.Duration{
+		Duration: pollDelay,
+	}
+	DescribeTable("schedules the next check after an unchanged observation",
+		func(interval *metav1.Duration, expectedDelay time.Duration) {
+			registration := registrationFixture.DeepCopy()
+			registration.Spec.PollInterval = interval
+			manager := &fakeDNSManager{
+				resolvedAddress: desiredAddress,
+			}
+			reconciler := newReconciler(registration, manager)
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+
+			result, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(expectedDelay))
+		},
+		Entry("with a poll interval", configuredPoll, pollDelay),
+		Entry("without a poll interval", (*metav1.Duration)(nil), noPollDelay),
+	)
 })

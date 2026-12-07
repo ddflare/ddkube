@@ -97,11 +97,18 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			statusChanged = true
 		}
 	}
-	if !statusChanged {
-		return ctrl.Result{}, nil
+
+	if statusChanged {
+		if err := r.Status().Update(ctx, registration); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
-	return ctrl.Result{}, r.Status().Update(ctx, registration)
+	result := ctrl.Result{}
+	if interval := registration.Spec.PollInterval; interval != nil {
+		result.RequeueAfter = interval.Duration
+	}
+	return result, nil
 }
 
 // SetupWithManager sets up the controller with the Manager.
