@@ -104,6 +104,16 @@ spec:
                   message: provider endpoint is immutable
                   rule: has(self.endpoint) == has(oldSelf.endpoint) && (!has(self.endpoint)
                     || self.endpoint == oldSelf.endpoint)
+              updateCooldown:
+                default: 5m
+                description: |-
+                  UpdateCooldown sets the minimum time between attempts to update the FQDN's DNS record.
+                  The cooldown starts when the controller reserves an attempt, even if the update fails or is interrupted.
+                  It defaults to five minutes and must be at least five minutes.
+                type: string
+                x-kubernetes-validations:
+                - message: updateCooldown must be at least 5m
+                  rule: duration(self) >= duration('5m')
             required:
             - fqdn
             - provider
@@ -194,6 +204,11 @@ spec:
                 - address
                 - attemptedAt
                 type: object
+              updateCooldownUntil:
+                description: UpdateCooldownUntil is the earliest time the controller
+                  can reserve another write.
+                format: date-time
+                type: string
             type: object
         required:
         - spec
