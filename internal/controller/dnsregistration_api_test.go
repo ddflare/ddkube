@@ -38,20 +38,23 @@ const (
 
 var _ = Describe("DNSRegistration admission", func() {
 	const (
-		specKey         = "spec"
-		providerKey     = "provider"
-		secretRefKey    = "credentialsSecretRef"
-		endpointKey     = "endpoint"
-		endpointField   = "spec.provider.endpoint"
-		pollField       = "spec.pollInterval"
-		endpoint        = "https://updates.example.com"
-		noIPEndpoint    = "provider-specific-endpoint"
-		sampleNamespace = "default"
+		specKey              = "spec"
+		providerKey          = "provider"
+		secretRefKey         = "credentialsSecretRef"
+		endpointKey          = "endpoint"
+		endpointField        = "spec.provider.endpoint"
+		pollField            = "spec.pollInterval"
+		cooldownField        = "spec.updateCooldown"
+		defaultCooldownValue = "5m"
+		endpoint             = "https://updates.example.com"
+		noIPEndpoint         = "provider-specific-endpoint"
+		sampleNamespace      = "default"
 	)
 	samplesDir := filepath.Join("..", "..", "config", "samples")
 	fqdnPath := []string{specKey, "fqdn"}
 	addressPath := []string{specKey, "address"}
 	pollIntervalPath := []string{specKey, "pollInterval"}
+	updateCooldownPath := []string{specKey, "updateCooldown"}
 	providerPath := []string{specKey, providerKey}
 	providerTypePath := []string{specKey, providerKey, providerTypeKey}
 	endpointPath := []string{specKey, providerKey, endpointKey}
@@ -122,7 +125,18 @@ var _ = Describe("DNSRegistration admission", func() {
 		Entry("with an explicitly empty address", addressPath, "", "spec.address"),
 		Entry("with a poll interval below one minute", pollIntervalPath, "59s", pollField),
 		Entry("with a malformed poll interval", pollIntervalPath, "soon", pollField),
+		Entry("with an update cooldown below five minutes", updateCooldownPath, "4m59s", cooldownField),
+		Entry("with a malformed update cooldown", updateCooldownPath, "soon", cooldownField),
 	)
+
+	It("defaults the update cooldown to five minutes", func() {
+		registration := newRegistrationForAdmission()
+		Expect(k8sClient.Create(ctx, registration, client.DryRunAll)).To(Succeed())
+		actualCooldown, found, err := unstructured.NestedString(registration.Object, updateCooldownPath...)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+		Expect(actualCooldown).To(Equal(defaultCooldownValue))
+	})
 
 	DescribeTable("rejects edits to the registration target", func(path []string, initialValue, updatedValue any, expectedField string) {
 		registration := newRegistrationForAdmission()
@@ -156,6 +170,7 @@ var _ = Describe("DNSRegistration admission", func() {
 	},
 		Entry("changing the static address", addressPath, "192.0.2.10", "192.0.2.20", "192.0.2.20"),
 		Entry("setting the poll interval to one minute", pollIntervalPath, "5m", "1m", "1m"),
+		Entry("setting the update cooldown to five minutes", updateCooldownPath, "10m", defaultCooldownValue, defaultCooldownValue),
 		Entry("changing the Secret name", secretNamePath, "old-credentials", "new-credentials", "new-credentials"),
 	)
 })

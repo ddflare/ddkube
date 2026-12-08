@@ -47,6 +47,14 @@ type DNSRegistrationSpec struct {
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="pollInterval must be at least 1m"
 	PollInterval *metav1.Duration `json:"pollInterval,omitempty"`
+
+	// UpdateCooldown sets the minimum time between attempts to update the FQDN's DNS record.
+	// The cooldown starts when the controller reserves an attempt, even if the update fails or is interrupted.
+	// It defaults to five minutes and must be at least five minutes.
+	// +optional
+	// +kubebuilder:default="5m"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('5m')",message="updateCooldown must be at least 5m"
+	UpdateCooldown *metav1.Duration `json:"updateCooldown,omitempty"`
 }
 
 // DNSProviderType identifies the backend that maintains a registration.
@@ -98,6 +106,10 @@ type DNSRegistrationStatus struct {
 	// PendingUpdate is a reserved write awaiting verification by a lookup.
 	// +optional
 	PendingUpdate *PendingUpdate `json:"pendingUpdate,omitempty"`
+
+	// UpdateCooldownUntil is the earliest time the controller can reserve another write.
+	// +optional
+	UpdateCooldownUntil *metav1.Time `json:"updateCooldownUntil,omitempty"`
 
 	// Conditions represent the current state of the DNSRegistration.
 	// Ready reports whether the desired address has been confirmed by a lookup.

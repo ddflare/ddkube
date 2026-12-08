@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -100,7 +101,8 @@ func (r *DNSRegistrationReconciler) reconcilePendingUpdate(
 	if lookupErr != nil {
 		return r.saveLookupFailure(ctx, registration, lookupErr)
 	}
-	if observedIPv4.Equal(parseIPv4(pending.Address)) {
+	cooldownUntil := registration.Status.UpdateCooldownUntil
+	if cooldownUntil == nil || !time.Now().Before(cooldownUntil.Time) || observedIPv4.Equal(parseIPv4(pending.Address)) {
 		return r.reconcileObservedAddress(ctx, registration, manager, observedIPv4)
 	}
 
@@ -111,7 +113,7 @@ func (r *DNSRegistrationReconciler) reconcilePendingUpdate(
 		Reason:             "UpdatePending",
 		Message:            "Waiting for a lookup to confirm the attempted IPv4 address",
 	}
-	return r.saveStatus(ctx, registration, ready, observedIPv4, pending)
+	return r.saveStatus(ctx, registration, ready, observedIPv4, pending, cooldownUntil)
 }
 
 func (r *DNSRegistrationReconciler) reconcileObservedAddress(
@@ -120,6 +122,7 @@ func (r *DNSRegistrationReconciler) reconcileObservedAddress(
 	manager dnsmanager.Manager,
 	observedIPv4 net.IP,
 ) (ctrl.Result, error) {
+	cooldownUntil := registration.Status.UpdateCooldownUntil
 	desiredIPv4 := parseIPv4(registration.Spec.Address)
 	if observedIPv4 != nil && observedIPv4.Equal(desiredIPv4) {
 		ready := metav1.Condition{
@@ -129,7 +132,7 @@ func (r *DNSRegistrationReconciler) reconcileObservedAddress(
 			Reason:             "AddressMatches",
 			Message:            "Resolved address matches the desired IPv4 address",
 		}
-		return r.saveStatus(ctx, registration, ready, observedIPv4, nil)
+		return r.saveStatus(ctx, registration, ready, observedIPv4, nil, cooldownUntil)
 	}
 
 	ready := metav1.Condition{
@@ -140,7 +143,14 @@ func (r *DNSRegistrationReconciler) reconcileObservedAddress(
 		Message:            "Resolved address does not match the desired IPv4 address",
 	}
 	if desiredIPv4 == nil {
-		return r.saveStatus(ctx, registration, ready, observedIPv4, nil)
+		return r.saveStatus(ctx, registration, ready, observedIPv4, nil, cooldownUntil)
+	}
+	if cooldownUntil != nil && time.Now().Before(cooldownUntil.Time) {
+		result, err := r.saveStatus(ctx, registration, ready, observedIPv4, nil, cooldownUntil)
+		if err == nil && result.RequeueAfter == 0 {
+			result.RequeueAfter = max(time.Until(cooldownUntil.Time), time.Nanosecond)
+		}
+		return result, err
 	}
 	return r.reserveAndUpdate(ctx, registration, manager, ready, observedIPv4, desiredIPv4.String())
 }
@@ -183,7 +193,7 @@ func (r *DNSRegistrationReconciler) saveLookupFailure(
 		Reason:             "LookupFailed",
 		Message:            fmt.Sprintf("Could not resolve the DNS record: %v", lookupErr),
 	}
-	return r.saveStatus(ctx, registration, ready, nil, registration.Status.PendingUpdate)
+	return r.saveStatus(ctx, registration, ready, nil, registration.Status.PendingUpdate, registration.Status.UpdateCooldownUntil)
 }
 
 func (r *DNSRegistrationReconciler) reserveAndUpdate(
@@ -194,11 +204,17 @@ func (r *DNSRegistrationReconciler) reserveAndUpdate(
 	observedIPv4 net.IP,
 	desiredAddress string,
 ) (ctrl.Result, error) {
+	cooldown := registration.Spec.UpdateCooldown
+	if cooldown == nil {
+		return ctrl.Result{}, errors.New("spec.updateCooldown is missing")
+	}
 	pending := &ddkubev1alpha1.PendingUpdate{
 		Address:     desiredAddress,
-		AttemptedAt: metav1.Now(),
+		AttemptedAt: metav1.NewTime(time.Now().Truncate(time.Second)),
 	}
-	if _, err := r.saveStatus(ctx, registration, ready, observedIPv4, pending); err != nil {
+	deadline := pending.AttemptedAt.Add(cooldown.Duration).Truncate(time.Second)
+	cooldownUntil := metav1.NewTime(deadline)
+	if _, err := r.saveStatus(ctx, registration, ready, observedIPv4, pending, &cooldownUntil); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -206,7 +222,7 @@ func (r *DNSRegistrationReconciler) reserveAndUpdate(
 		log.FromContext(ctx).Error(err, "Could not update DNS record", "fqdn", registration.Spec.FQDN, "address", pending.Address)
 		ready.Reason = "UpdateFailed"
 		ready.Message = fmt.Sprintf("Could not update the DNS record: %v", err)
-		if _, statusErr := r.saveStatus(ctx, registration, ready, observedIPv4, registration.Status.PendingUpdate); statusErr != nil {
+		if _, statusErr := r.saveStatus(ctx, registration, ready, observedIPv4, registration.Status.PendingUpdate, registration.Status.UpdateCooldownUntil); statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
 	}
@@ -221,6 +237,7 @@ func (r *DNSRegistrationReconciler) saveStatus(
 	ready metav1.Condition,
 	observedIPv4 net.IP,
 	pending *ddkubev1alpha1.PendingUpdate,
+	cooldownUntil *metav1.Time,
 ) (ctrl.Result, error) {
 	status := &registration.Status
 	statusChanged := meta.SetStatusCondition(&status.Conditions, ready)
@@ -235,9 +252,13 @@ func (r *DNSRegistrationReconciler) saveStatus(
 		status.PendingUpdate = pending
 		statusChanged = true
 	}
+	if !status.UpdateCooldownUntil.Equal(cooldownUntil) {
+		status.UpdateCooldownUntil = cooldownUntil
+		statusChanged = true
+	}
 
 	if statusChanged {
-		// Strict validation rejects reservations when the installed CRD lacks the pendingUpdate field.
+		// Strict validation rejects reservations when the installed CRD lacks the reservation fields.
 		if err := r.Status().Update(ctx, registration, client.FieldValidation(metav1.FieldValidationStrict)); err != nil {
 			return ctrl.Result{}, err
 		}

@@ -21,9 +21,6 @@ saved status. [Kubernetes API update semantics](https://kubernetes.io/docs/refer
 
 The saved deadline survives confirmation, registration edits, and controller
 restarts. Changes to `spec.updateCooldown` apply to the next reservation.
-If an existing pending update predates the deadline field, use its
-`attemptedAt + 5m` and carry that deadline forward when clearing the pending
-update.
 
 ## Verifying a write
 
@@ -86,8 +83,7 @@ intervention.
   record still differs. With static IP and no regular poll, a one-time check
   at the deadline can make that reservation.
 - Shortening the configured duration leaves a saved deadline in effect.
-  The next reservation uses the new duration. A pending update created
-  before this field was added uses its reservation time plus five minutes.
+  The next reservation uses the new duration.
 - An update to `B` remains unconfirmed while the desired address changes back
   to `A`. A lookup showing `A` before the deadline leaves the update pending.
   A lookup showing `A` at or after the deadline clears it and sets

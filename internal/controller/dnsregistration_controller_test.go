@@ -59,6 +59,7 @@ var _ = Describe("DNSRegistration Controller", func() {
 		mappedAddress          = "::ffff:192.0.2.10"
 		expectedMismatchReason = "AddressMismatch"
 		recordVersion          = "1"
+		fixtureCooldown        = 5 * time.Minute
 	)
 
 	registrationFixture := &ddkubev1alpha1.DNSRegistration{
@@ -69,9 +70,10 @@ var _ = Describe("DNSRegistration Controller", func() {
 			Generation: 3,
 		},
 		Spec: ddkubev1alpha1.DNSRegistrationSpec{
-			FQDN:     "test.example.com",
-			Address:  desiredAddress,
-			Provider: ddkubev1alpha1.DNSProvider{Type: ddkubev1alpha1.DNSProviderConfigMap},
+			FQDN:           "test.example.com",
+			Address:        desiredAddress,
+			Provider:       ddkubev1alpha1.DNSProvider{Type: ddkubev1alpha1.DNSProviderConfigMap},
+			UpdateCooldown: &metav1.Duration{Duration: fixtureCooldown},
 		},
 	}
 	configMapFixture := &corev1.ConfigMap{
@@ -317,33 +319,62 @@ var _ = Describe("DNSRegistration Controller", func() {
 		Entry("after a failed lookup with a poll interval", configuredPoll, unownedConfigMap, pollDelay),
 	)
 
-	It("persists the reservation before creating the ConfigMap", func() {
-		reconciler := newReconciler(registrationFixture.DeepCopy(), nil, interceptor.Funcs{
-			Create: func(ctx context.Context, c client.WithWatch, record client.Object, opts ...client.CreateOption) error {
-				current := &ddkubev1alpha1.DNSRegistration{}
-				Expect(c.Get(ctx, request.NamespacedName, current)).To(Succeed())
-				Expect(current.Status.PendingUpdate).NotTo(BeNil())
-				Expect(current.Status.PendingUpdate.Address).To(Equal(desiredAddress))
-				Expect(current.Status.PendingUpdate.AttemptedAt.IsZero()).To(BeFalse())
-				return c.Create(ctx, record, opts...)
-			},
-		})
+	configuredLongCooldown := &metav1.Duration{Duration: 15 * time.Minute}
+	DescribeTable("persists the reservation and cooldown before creating the ConfigMap",
+		func(cooldown *metav1.Duration, expectedCooldown time.Duration) {
+			registration := registrationFixture.DeepCopy()
+			registration.Spec.UpdateCooldown = cooldown
+			reconciler := newReconciler(registration, nil, interceptor.Funcs{
+				Create: func(ctx context.Context, c client.WithWatch, record client.Object, opts ...client.CreateOption) error {
+					current := &ddkubev1alpha1.DNSRegistration{}
+					Expect(c.Get(ctx, request.NamespacedName, current)).To(Succeed())
+					Expect(current.Status.PendingUpdate).NotTo(BeNil())
+					Expect(current.Status.PendingUpdate.Address).To(Equal(desiredAddress))
+					Expect(current.Status.PendingUpdate.AttemptedAt.IsZero()).To(BeFalse())
+					Expect(current.Status.UpdateCooldownUntil).NotTo(BeNil())
+					Expect(current.Status.UpdateCooldownUntil.Sub(current.Status.PendingUpdate.AttemptedAt.Time)).To(Equal(expectedCooldown))
+					return c.Create(ctx, record, opts...)
+				},
+			})
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			current := &corev1.ConfigMap{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+			Expect(current.Data["address"]).To(Equal(desiredAddress))
+		},
+		Entry("with a configured cooldown", configuredLongCooldown, configuredLongCooldown.Duration),
+		Entry("with a fractional cooldown", &metav1.Duration{Duration: fixtureCooldown + 500*time.Millisecond}, fixtureCooldown),
+	)
+
+	const missingCooldownError = "spec.updateCooldown is missing"
+	It("leaves the record untouched when the API has not supplied a cooldown", func() {
+		registration := registrationFixture.DeepCopy()
+		registration.Spec.UpdateCooldown = nil
+		reconciler := newReconciler(registration, nil)
+
 		_, err := reconciler.Reconcile(ctx, request)
-		Expect(err).NotTo(HaveOccurred())
+
+		Expect(err).To(MatchError(missingCooldownError))
 		current := &corev1.ConfigMap{}
-		Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
-		Expect(current.Data["address"]).To(Equal(desiredAddress))
+		Expect(apierrors.IsNotFound(reconciler.Get(ctx, request.NamespacedName, current))).To(BeTrue())
 	})
 
 	competingUpdate := &ddkubev1alpha1.PendingUpdate{
 		Address:     desiredAddress,
 		AttemptedAt: metav1.NewTime(time.Unix(60, 0).UTC()),
 	}
+	competingDeadline := metav1.NewTime(competingUpdate.AttemptedAt.Add(fixtureCooldown))
+	expiredUpdate := &ddkubev1alpha1.PendingUpdate{
+		Address:     desiredAddress,
+		AttemptedAt: metav1.NewTime(time.Unix(0, 0).UTC()),
+	}
+	expiredDeadline := metav1.NewTime(expiredUpdate.AttemptedAt.Add(fixtureCooldown))
 	competingReservation := interceptor.Funcs{
 		SubResourceUpdate: func(ctx context.Context, c client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
 			latest := &ddkubev1alpha1.DNSRegistration{}
 			Expect(c.Get(ctx, request.NamespacedName, latest)).To(Succeed())
 			latest.Status.PendingUpdate = competingUpdate
+			latest.Status.UpdateCooldownUntil = &competingDeadline
 			Expect(c.Status().Update(ctx, latest)).To(Succeed())
 			return c.SubResource(subResource).Update(ctx, obj, opts...)
 		},
@@ -355,15 +386,19 @@ var _ = Describe("DNSRegistration Controller", func() {
 		},
 	}
 	DescribeTable("leaves the record untouched when the reservation fails",
-		func(hooks interceptor.Funcs, expectedError func(error) bool) {
-			reconciler := newReconciler(registrationFixture.DeepCopy(), nil, hooks)
+		func(pending *ddkubev1alpha1.PendingUpdate, deadline *metav1.Time, hooks interceptor.Funcs, expectedError func(error) bool) {
+			registration := registrationFixture.DeepCopy()
+			registration.Status.PendingUpdate = pending
+			registration.Status.UpdateCooldownUntil = deadline
+			reconciler := newReconciler(registration, nil, hooks)
 			_, err := reconciler.Reconcile(ctx, request)
 			Expect(err).To(Satisfy(expectedError))
 			current := &corev1.ConfigMap{}
 			Expect(apierrors.IsNotFound(reconciler.Get(ctx, request.NamespacedName, current))).To(BeTrue())
 		},
-		Entry("when another reconcile reserves the write first", competingReservation, apierrors.IsConflict),
-		Entry("when the status update times out", timedOutReservation, apierrors.IsTimeout),
+		Entry("when another reconcile reserves the first write", (*ddkubev1alpha1.PendingUpdate)(nil), (*metav1.Time)(nil), competingReservation, apierrors.IsConflict),
+		Entry("when another reconcile reserves the retry", expiredUpdate, &expiredDeadline, competingReservation, apierrors.IsConflict),
+		Entry("when the status update times out", (*ddkubev1alpha1.PendingUpdate)(nil), (*metav1.Time)(nil), timedOutReservation, apierrors.IsTimeout),
 	)
 
 	const (
@@ -384,27 +419,40 @@ var _ = Describe("DNSRegistration Controller", func() {
 		current := &ddkubev1alpha1.DNSRegistration{}
 		Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
 		Expect(current.Status.PendingUpdate).NotTo(BeNil())
+		Expect(current.Status.UpdateCooldownUntil).NotTo(BeNil())
+		Expect(current.Status.UpdateCooldownUntil.Sub(current.Status.PendingUpdate.AttemptedAt.Time)).To(Equal(fixtureCooldown))
 		Expect(meta.FindStatusCondition(current.Status.Conditions, "Ready")).To(HaveField("Reason", expectedFailed))
 	})
 
 	Context("with a reserved write", func() {
-		const expectedPendingPoll = time.Minute
-		dueUpdate := &ddkubev1alpha1.PendingUpdate{
-			Address:     desiredAddress,
-			AttemptedAt: metav1.NewTime(time.Unix(60, 0).UTC()),
-		}
-		var registration *ddkubev1alpha1.DNSRegistration
+		const (
+			expectedPendingPoll = time.Minute
+			verificationAge     = 2 * time.Minute
+			pendingReason       = "UpdatePending"
+		)
+		var (
+			registration *ddkubev1alpha1.DNSRegistration
+			dueUpdate    *ddkubev1alpha1.PendingUpdate
+			deadline     metav1.Time
+		)
 		BeforeEach(func() {
+			attemptedAt := metav1.NewTime(time.Now().Truncate(time.Second).Add(-verificationAge))
+			dueUpdate = &ddkubev1alpha1.PendingUpdate{Address: desiredAddress, AttemptedAt: attemptedAt}
+			deadline = metav1.NewTime(attemptedAt.Add(fixtureCooldown))
 			registration = registrationFixture.DeepCopy()
 			registration.Status.PendingUpdate = dueUpdate
+			registration.Status.UpdateCooldownUntil = &deadline
 		})
 
 		Context("before the first verification is due", func() {
 			BeforeEach(func() {
+				attemptedAt := metav1.Now()
 				registration.Status.PendingUpdate = &ddkubev1alpha1.PendingUpdate{
 					Address:     desiredAddress,
-					AttemptedAt: metav1.Now(),
+					AttemptedAt: attemptedAt,
 				}
+				recentDeadline := metav1.NewTime(attemptedAt.Add(fixtureCooldown))
+				registration.Status.UpdateCooldownUntil = &recentDeadline
 			})
 
 			It("waits before checking the record", func() {
@@ -428,6 +476,7 @@ var _ = Describe("DNSRegistration Controller", func() {
 			current := &ddkubev1alpha1.DNSRegistration{}
 			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
 			Expect(current.Status.PendingUpdate).To(BeNil())
+			Expect(current.Status.UpdateCooldownUntil).To(HaveField("Time", BeTemporally("==", deadline.Time)))
 			Expect(meta.FindStatusCondition(current.Status.Conditions, "Ready")).To(HaveField("Status", matchingObservation.ready))
 		})
 
@@ -454,7 +503,6 @@ var _ = Describe("DNSRegistration Controller", func() {
 
 		Context("after the desired address changes", func() {
 			const newDesiredAddress = driftedAddress
-			const expectedWaitingStatus = metav1.ConditionFalse
 			BeforeEach(func() {
 				registration.Spec.Address = newDesiredAddress
 			})
@@ -466,17 +514,125 @@ var _ = Describe("DNSRegistration Controller", func() {
 				current := &ddkubev1alpha1.DNSRegistration{}
 				Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
 				Expect(current.Status.PendingUpdate).To(HaveField("Address", dueUpdate.Address))
-				Expect(meta.FindStatusCondition(current.Status.Conditions, "Ready")).To(HaveField("Status", expectedWaitingStatus))
+				Expect(meta.FindStatusCondition(current.Status.Conditions, "Ready")).To(HaveField("Reason", pendingReason))
 			})
 
-			It("reserves a write for the new desired address once the previous write is confirmed", func() {
+			It("clears a confirmed reservation and waits for its cooldown before writing the new address", func() {
 				reconciler := newReconciler(registration, configMapFixture)
+				started := time.Now()
+				result, err := reconciler.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(started.Add(result.RequeueAfter)).To(BeTemporally("<=", deadline.Time))
+				Expect(time.Now().Add(result.RequeueAfter)).To(BeTemporally(">=", deadline.Time))
+				current := &ddkubev1alpha1.DNSRegistration{}
+				Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+				Expect(current.Status.PendingUpdate).To(BeNil())
+				Expect(current.Status.UpdateCooldownUntil).To(HaveField("Time", BeTemporally("==", deadline.Time)))
+				Expect(meta.FindStatusCondition(current.Status.Conditions, "Ready")).To(HaveField("Reason", expectedMismatchReason))
+				currentRecord := &corev1.ConfigMap{}
+				Expect(reconciler.Get(ctx, request.NamespacedName, currentRecord)).To(Succeed())
+				Expect(currentRecord.Data["address"]).To(Equal(desiredAddress))
+			})
+		})
+	})
+
+	Context("after a write has been confirmed", func() {
+		const verificationAge = 10 * time.Minute
+		shortenedCooldown := &metav1.Duration{Duration: fixtureCooldown}
+		var (
+			reconciler *DNSRegistrationReconciler
+			deadline   metav1.Time
+		)
+		BeforeEach(func() {
+			attemptedAt := metav1.NewTime(time.Now().Truncate(time.Second).Add(-verificationAge))
+			deadline = metav1.NewTime(attemptedAt.Add(configuredLongCooldown.Duration))
+			registration := registrationFixture.DeepCopy()
+			registration.Spec.UpdateCooldown = configuredLongCooldown
+			registration.Status.PendingUpdate = &ddkubev1alpha1.PendingUpdate{Address: desiredAddress, AttemptedAt: attemptedAt}
+			registration.Status.UpdateCooldownUntil = &deadline
+			reconciler = newReconciler(registration, configMapFixture)
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+
+			current := &ddkubev1alpha1.DNSRegistration{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+			current.Spec.Address = driftedAddress
+			current.Spec.UpdateCooldown = shortenedCooldown
+			Expect(reconciler.Update(ctx, current)).To(Succeed())
+		})
+
+		It("keeps the saved cooldown in effect after the desired address and cooldown change", func() {
+			started := time.Now()
+			result, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(started.Add(result.RequeueAfter)).To(BeTemporally("<=", deadline.Time))
+			Expect(time.Now().Add(result.RequeueAfter)).To(BeTemporally(">=", deadline.Time))
+			current := &ddkubev1alpha1.DNSRegistration{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+			Expect(current.Status.PendingUpdate).To(BeNil())
+			Expect(current.Status.UpdateCooldownUntil).To(HaveField("Time", BeTemporally("==", deadline.Time)))
+			currentRecord := &corev1.ConfigMap{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, currentRecord)).To(Succeed())
+			Expect(currentRecord.Data["address"]).To(Equal(desiredAddress))
+		})
+	})
+
+	Context("after a reservation's cooldown expires", func() {
+		const expectedLookupFailureStatus = metav1.ConditionUnknown
+		var registration *ddkubev1alpha1.DNSRegistration
+		BeforeEach(func() {
+			registration = registrationFixture.DeepCopy()
+			registration.Status.PendingUpdate = expiredUpdate
+			registration.Status.UpdateCooldownUntil = &expiredDeadline
+		})
+
+		DescribeTable("reserves a write after a fresh lookup finds a discrepancy",
+			func(pending *ddkubev1alpha1.PendingUpdate, record *corev1.ConfigMap) {
+				registration.Status.PendingUpdate = pending
+				registration.Spec.UpdateCooldown = configuredLongCooldown
+				reconciler := newReconciler(registration, record)
 				_, err := reconciler.Reconcile(ctx, request)
 				Expect(err).NotTo(HaveOccurred())
 				current := &ddkubev1alpha1.DNSRegistration{}
 				Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
-				Expect(current.Status.PendingUpdate).To(HaveField("Address", newDesiredAddress))
-			})
+				Expect(current.Status.PendingUpdate).NotTo(BeNil())
+				Expect(current.Status.PendingUpdate.AttemptedAt.Time).To(BeTemporally(">", expiredUpdate.AttemptedAt.Time))
+				Expect(current.Status.UpdateCooldownUntil).NotTo(BeNil())
+				Expect(current.Status.UpdateCooldownUntil.Sub(current.Status.PendingUpdate.AttemptedAt.Time)).To(Equal(configuredLongCooldown.Duration))
+				currentRecord := &corev1.ConfigMap{}
+				Expect(reconciler.Get(ctx, request.NamespacedName, currentRecord)).To(Succeed())
+				Expect(currentRecord.Data["address"]).To(Equal(desiredAddress))
+			},
+			Entry("when the unconfirmed record points to another address", expiredUpdate, driftedConfigMap),
+			Entry("when the unconfirmed record is missing", expiredUpdate, (*corev1.ConfigMap)(nil)),
+			Entry("when a confirmed record drifts", (*ddkubev1alpha1.PendingUpdate)(nil), driftedConfigMap),
+		)
+
+		It("clears the expired reservation if the record matches the new desired address", func() {
+			registration.Spec.Address = driftedAddress
+			reconciler := newReconciler(registration, driftedConfigMap)
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			current := &ddkubev1alpha1.DNSRegistration{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+			Expect(current.Status.PendingUpdate).To(BeNil())
+			Expect(meta.FindStatusCondition(current.Status.Conditions, "Ready")).To(HaveField("Status", matchingObservation.ready))
+			currentRecord := &corev1.ConfigMap{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, currentRecord)).To(Succeed())
+			Expect(currentRecord.ResourceVersion).To(Equal(recordVersion))
+		})
+
+		It("preserves the reservation when the verification lookup fails", func() {
+			registration.Status.LastResolvedAddress = previousAddress
+			reconciler := newReconciler(registration, unownedConfigMap)
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			current := &ddkubev1alpha1.DNSRegistration{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+			Expect(current.Status.PendingUpdate).To(HaveField("AttemptedAt.Time", BeTemporally("==", expiredUpdate.AttemptedAt.Time)))
+			Expect(current.Status.UpdateCooldownUntil).To(HaveField("Time", BeTemporally("==", expiredDeadline.Time)))
+			Expect(current.Status.LastResolvedAddress).To(Equal(previousAddress))
+			Expect(meta.FindStatusCondition(current.Status.Conditions, "Ready")).To(HaveField("Status", expectedLookupFailureStatus))
 		})
 	})
 })
