@@ -56,14 +56,11 @@ controller behavior.
    interval and lookup failure requeues even when a static registration
    omits `pollInterval`.
 
-## ddflare providers and the Secret watch
+## ddflare providers
 
-1. **Wire the ddflare constructor and endpoint guard.** Pass provider settings
-   and same-namespace credentials to the selected provider constructor. Check
+1. **Wire the ddflare constructor and endpoint guard.** Read the referenced
+   Secret from the registration's namespace on each reconcile and pass those
+   credentials and the provider settings to the selected constructor. Check
    that custom endpoints require operator opt-in before any credentials Secret
-   read or provider initialization. Cover provider selection and
-   configuration errors offline.
-2. **Watch referenced Secrets.** Index registrations by their credential
-   reference and enqueue them on relevant Secret changes. Check that updating
-   a shared Secret reconciles every referencing registration in its namespace
-   and that correcting a Secret allows reconciliation to resume.
+   read or provider initialization. Cover provider selection, configuration
+   errors, and recovery on the next reconcile after a Secret correction.

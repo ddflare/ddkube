@@ -69,11 +69,13 @@ type Manager interface {
 
 `Reconcile` calls a helper to initialize the manager for the registration's
 provider type.
-For DDNS providers, it reads the referenced Secret and passes the provider
-name, credentials, and optional endpoint to ddflare.
-ddflare selects and initializes the provider. Changes to the referenced Secret
-trigger reconciliation, so rotation supplies fresh credentials while the
-registration's status carries verification state across reconciles and restarts.
+For DDNS providers, each reconcile reads the referenced Secret and passes
+the provider name, credentials, and optional endpoint to ddflare. ddflare
+selects and initializes the provider. A Secret edit takes effect on the next
+scheduled poll or when a registration edit triggers reconciliation. For a
+registration without scheduled polling, edit a label or annotation to trigger
+a check. The registration's status carries verification state across
+reconciles and restarts.
 
 The ConfigMap manager receives the Kubernetes client and registration it
 will serve. It operates on a ConfigMap with the same name and namespace as
@@ -139,8 +141,8 @@ Retry limits and increasing backoff are post-MVP work.
 
 The lookup retry step will also schedule transient lookup failures outside
 verification using `spec.pollInterval` or `15m` if omitted. Report
-configuration errors in status and wait for a corrective registration or
-Secret event.
+configuration errors in status and continue polling at the applicable interval
+when polling is scheduled.
 
 ### Reserving a provider write
 
@@ -162,8 +164,8 @@ cases, verify with `Resolve` before the retry schedule permits a new attempt.
 
 - Cloudflare, Dyn, and No-IP follow the same reconciliation and status rules
   with their respective provider configurations.
-- A DDNS registration uses only a Secret from its own namespace. A shared
-  credential Secret update reconciles each registration that references it.
+- A DDNS registration reads the referenced Secret from its own namespace
+  on each reconcile.
 - The ConfigMap manager creates the owned ConfigMap after a write reservation.
   A scheduled DNS lookup detects manual edits and deletion. Once verified,
   a static registration with no `pollInterval` waits for a registration event
@@ -182,8 +184,8 @@ cases, verify with `Resolve` before the retry schedule permits a new attempt.
   pending update. Readiness is `Unknown` until a later observation.
 - A poll before the cooldown elapses cannot retry an unresolved write.
   After the cooldown, a successful mismatch can reserve a retry.
-- Invalid credentials are reported, and correcting the Secret resumes
-  reconciliation.
+- Invalid credentials are reported. Correcting the Secret allows recovery
+  on the next scheduled poll or after a registration edit triggers a check.
 - A static registration with no `pollInterval` retries after a transient
   failure on its first lookup.
 - Static registrations use timed checks during verification and opt into
