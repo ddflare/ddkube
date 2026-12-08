@@ -23,6 +23,8 @@ import (
 	"net"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -47,13 +49,19 @@ const (
 // DNSRegistrationReconciler reconciles a DNSRegistration object
 type DNSRegistrationReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	Scheme       *runtime.Scheme
+	SecretReader client.Reader
 }
+
+type providerConfigurationError string
+
+func (e providerConfigurationError) Error() string { return string(e) }
 
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 
 // Reconcile observes and updates the DNS record for a registration.
 func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -65,9 +73,19 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, nil
 	}
 
-	manager := r.managerForRegistration(ctx, registration)
-	if manager == nil {
-		return ctrl.Result{}, nil
+	manager, err := r.managerForRegistration(ctx, registration)
+	if configErr, ok := errors.AsType[providerConfigurationError](err); ok {
+		ready := metav1.Condition{
+			Type:               readyConditionType,
+			ObservedGeneration: registration.Generation,
+			Status:             metav1.ConditionFalse,
+			Reason:             "ProviderConfigurationError",
+			Message:            configErr.Error(),
+		}
+		return r.saveStatus(ctx, registration, ready, nil, registration.Status.PendingUpdate, registration.Status.UpdateCooldownUntil)
+	}
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 
 	if pending := registration.Status.PendingUpdate; pending != nil {
@@ -81,7 +99,7 @@ func (r *DNSRegistrationReconciler) reconcileAddress(
 	registration *ddkubev1alpha1.DNSRegistration,
 	manager dnsmanager.Manager,
 ) (ctrl.Result, error) {
-	observedIPv4, lookupErr := resolveIPv4(manager, registration.Spec.FQDN)
+	observedIPv4, lookupErr := resolveObservedIPv4(manager, registration.Spec.FQDN)
 	if lookupErr != nil {
 		return r.saveLookupFailure(ctx, registration, lookupErr)
 	}
@@ -98,7 +116,7 @@ func (r *DNSRegistrationReconciler) reconcilePendingUpdate(
 		return ctrl.Result{RequeueAfter: delay}, nil
 	}
 
-	observedIPv4, lookupErr := resolveIPv4(manager, registration.Spec.FQDN)
+	observedIPv4, lookupErr := resolveObservedIPv4(manager, registration.Spec.FQDN)
 	if lookupErr != nil {
 		return r.saveLookupFailure(ctx, registration, lookupErr)
 	}
@@ -174,16 +192,45 @@ func (r *DNSRegistrationReconciler) reconcileObservedAddress(
 func (r *DNSRegistrationReconciler) managerForRegistration(
 	ctx context.Context,
 	registration *ddkubev1alpha1.DNSRegistration,
-) dnsmanager.Manager {
-	switch registration.Spec.Provider.Type {
+) (dnsmanager.Manager, error) {
+	provider := registration.Spec.Provider
+	switch provider.Type {
 	case ddkubev1alpha1.DNSProviderConfigMap:
-		return dnsmanager.NewConfigMap(ctx, r.Client, registration)
+		return dnsmanager.NewConfigMap(ctx, r.Client, registration), nil
+	case ddkubev1alpha1.DNSProviderCloudflare, ddkubev1alpha1.DNSProviderDyn, ddkubev1alpha1.DNSProviderNoIP:
 	default:
-		return nil
+		return nil, providerConfigurationError("Select a supported spec.provider.type")
 	}
+	if provider.Endpoint != nil {
+		return nil, providerConfigurationError("Create a DNSRegistration without spec.provider.endpoint to use the provider's built-in endpoint")
+	}
+	if provider.CredentialsSecretRef == nil || provider.CredentialsSecretRef.Name == "" {
+		return nil, providerConfigurationError("Set spec.provider.credentialsSecretRef.name to a Secret in this namespace")
+	}
+	key := client.ObjectKey{Namespace: registration.Namespace, Name: provider.CredentialsSecretRef.Name}
+	secret := &corev1.Secret{}
+	if err := r.SecretReader.Get(ctx, key, secret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, providerConfigurationError(fmt.Sprintf("Create the referenced credentials Secret %s", key))
+		}
+		if apierrors.IsForbidden(err) {
+			return nil, providerConfigurationError(fmt.Sprintf("Grant the controller read access to credentials Secret %s", key))
+		}
+		return nil, fmt.Errorf("could not read credentials Secret %s: %w", key, err)
+	}
+	token := string(secret.Data["token"])
+	if token == "" {
+		return nil, providerConfigurationError(fmt.Sprintf("Set a non-empty token key in credentials Secret %s", key))
+	}
+	manager, err := dnsmanager.NewDDNS(provider.Type, token)
+	if err != nil {
+		return nil, providerConfigurationError(fmt.Sprintf("Check the %s settings and credentials in Secret %s", provider.Type, key))
+	}
+	return manager, nil
 }
 
-func resolveIPv4(manager dnsmanager.Manager, fqdn string) (net.IP, error) {
+// resolveObservedIPv4 delegates the lookup to the manager and normalizes its result.
+func resolveObservedIPv4(manager dnsmanager.Manager, fqdn string) (net.IP, error) {
 	observed, err := manager.Resolve(fqdn)
 	if err != nil {
 		return nil, err
@@ -308,6 +355,7 @@ func (r *DNSRegistrationReconciler) saveStatus(
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *DNSRegistrationReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.SecretReader = mgr.GetAPIReader()
 	registrationChanges := predicate.Or(
 		predicate.GenerationChangedPredicate{},
 		predicate.AnnotationChangedPredicate{},

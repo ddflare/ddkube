@@ -34,24 +34,25 @@ spec:
 
 - The required `fqdn` identifies the hostname. For a DDNS provider, it
   identifies one existing A record. Use one registration per provider record.
+  For Cloudflare, use a single DNS-only A record. The MVP relies on that
+  configuration. [Known issues](../docs/providers.md#known-issues)
 - `address` sets a static IPv4. Omit it to discover the controller's current
   public IPv4 through `https://api.ipify.org`. The result reflects the
   controller's network egress. The lookup uses the reconcile context and
   has a `2s` timeout that includes reading the response.
 - The supported `provider.type` values are `ConfigMap`, `Cloudflare`, `Dyn`,
   and `NoIP`. DDNS providers require `provider.credentialsSecretRef.name`,
-  which refers to a Secret in the registration's namespace. ConfigMap
-  registrations can omit the Secret reference.
-- ConfigMap ignores `provider.endpoint` whether present or omitted. DDNS
-  providers use their built-in endpoint when the field is omitted. Custom
-  endpoints are disabled by default and require explicit operator approval
-  through controller configuration. Define this guard when wiring ddflare
-  providers and check it before reading the credentials Secret or initializing
-  the provider. ddflare owns credential validation, provider-specific endpoint
-  rules, and record requirements such as DNS-only mode for Cloudflare.
-- The FQDN and provider type are immutable. The endpoint is also immutable for
-  DDNS providers. Use a new registration for a different target. The address,
-  poll interval, update cooldown, and credential reference can change.
+  which refers to a Secret in the registration's namespace. Admission
+  validates the name as a DNS subdomain. ConfigMap registrations can omit
+  the Secret reference.
+- DDNS providers use their built-in endpoints. The endpoint field remains
+  immutable in the API. For DDNS registrations, leave it unset. The
+  controller rejects a supplied value before reading the credentials Secret.
+  ConfigMap ignores the field. ddflare owns credential validation and
+  record requirements such as DNS-only mode for Cloudflare.
+- The FQDN and provider type are immutable. Use a new registration for a
+  different target. The address, poll interval, update cooldown, and
+  credential reference can change.
 - `pollInterval` sets regular checks and has a minimum of `1m`. Dynamic
   registrations default to `5m`. Static registrations opt into regular
   polling by setting it. With the field omitted, a healthy static
@@ -76,8 +77,8 @@ type Manager interface {
 `Reconcile` calls a helper to initialize the manager for the registration's
 provider type.
 For DDNS providers, each reconcile reads the referenced Secret and passes
-the provider name, credentials, and optional endpoint to ddflare. ddflare
-selects and initializes the provider. A Secret edit takes effect on the next
+the provider name and credentials to ddflare. ddflare selects and initializes
+the provider with its built-in endpoint. A Secret edit takes effect on the next
 scheduled poll or when a registration edit triggers reconciliation. For a
 registration without scheduled polling, edit a label or annotation to trigger
 a check. The registration's status carries verification state across

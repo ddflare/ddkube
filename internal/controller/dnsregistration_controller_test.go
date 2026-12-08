@@ -316,7 +316,7 @@ var _ = Describe("DNSRegistration Controller", func() {
 
 	It("discards an IPv4 address returned alongside a lookup error", func() {
 		manager := failedLookupFixture
-		address, err := resolveIPv4(&manager, expectedFQDN)
+		address, err := resolveObservedIPv4(&manager, expectedFQDN)
 		Expect(err).To(MatchError(lookupFailure))
 		Expect(address).To(BeNil())
 		Expect(manager.resolvedFQDN).To(Equal(expectedFQDN))

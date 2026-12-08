@@ -18,9 +18,9 @@ Write user-facing documentation in `docs/` alongside the MVP.
 
 The CRD admits ConfigMap registrations with or without `provider.endpoint`
 and enforces endpoint immutability on updates for every provider. The
-functional spec specifies endpoint immutability for DDNS providers and says
-the ConfigMap backend ignores the field. Review whether ConfigMap endpoint
-edits should be admitted before changing the rule. [Functional spec](functional-spec.md#spec)
+controller uses built-in DDNS endpoints. The provider plan defers removing
+the API field and configuring custom endpoints at manager startup.
+[Provider plan](controller/implementation.md#ddflare-providers)
 
 Kubernetes 1.37 envtest rejected `self.?endpoint == oldSelf.?endpoint` when
 installing the CRD. CEL's static cost estimator lost the string size bound
@@ -33,6 +33,12 @@ an estimated cost of `314,582`, and passed CRD installation in envtest.
 
 ## Post-MVP
 
+- Upgrade ddflare once a release supports cancellation and end-to-end
+  deadlines for provider updates. Set a deadline for each provider write.
+  [ddflare issue #137](https://github.com/ddflare/ddflare/issues/137)
+- Upgrade ddflare when its Cloudflare backend enforces the single DNS-only
+  A record requirement before writing. The MVP relies on users to select a
+  matching record. [ddflare issue #136](https://github.com/ddflare/ddflare/issues/136)
 - **Discover public IPv4 asynchronously.** Use a shared background lookup
   so reconciliation can read a cached address while the lookup is in flight.
   Enqueue dynamic registrations when the address or its availability changes.

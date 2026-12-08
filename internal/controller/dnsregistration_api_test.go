@@ -41,6 +41,8 @@ var _ = Describe("DNSRegistration admission", func() {
 		specKey              = "spec"
 		providerKey          = "provider"
 		secretRefKey         = "credentialsSecretRef"
+		secretNameField      = "spec.provider.credentialsSecretRef.name"
+		qualifiedSecretName  = "apps/ddns-credentials"
 		endpointKey          = "endpoint"
 		endpointField        = "spec.provider.endpoint"
 		pollField            = "spec.pollInterval"
@@ -118,8 +120,10 @@ var _ = Describe("DNSRegistration admission", func() {
 		Entry("without a provider type", providerTypePath, nil, "spec.provider.type"),
 		Entry("with an unsupported provider", providerTypePath, "DynDNS", "spec.provider.type"),
 		Entry("without a DDNS credential reference", secretRefPath, nil, "spec.provider.credentialsSecretRef"),
-		Entry("without the Secret name", secretNamePath, nil, "spec.provider.credentialsSecretRef.name"),
-		Entry("with an empty Secret name", secretNamePath, "", "spec.provider.credentialsSecretRef.name"),
+		Entry("without the Secret name", secretNamePath, nil, secretNameField),
+		Entry("with an empty Secret name", secretNamePath, "", secretNameField),
+		Entry("with a namespace-qualified Secret name", secretNamePath, qualifiedSecretName, secretNameField),
+		Entry("with uppercase letters in the Secret name", secretNamePath, "DDNS-credentials", secretNameField),
 		Entry("with an IPv6 address", addressPath, "2001:db8::1", "spec.address"),
 		Entry("with an out-of-range IPv4 address", addressPath, "192.0.2.256", "spec.address"),
 		Entry("with an explicitly empty address", addressPath, "", "spec.address"),
@@ -138,7 +142,7 @@ var _ = Describe("DNSRegistration admission", func() {
 		Expect(actualCooldown).To(Equal(defaultCooldownValue))
 	})
 
-	DescribeTable("rejects edits to the registration target", func(path []string, initialValue, updatedValue any, expectedField string) {
+	DescribeTable("rejects invalid registration updates", func(path []string, initialValue, updatedValue any, expectedField string) {
 		registration := newRegistrationForAdmission()
 		setRegistrationField(registration, path, initialValue)
 		Expect(k8sClient.Create(ctx, registration)).To(Succeed())
@@ -153,6 +157,7 @@ var _ = Describe("DNSRegistration admission", func() {
 		Entry("setting a previously omitted endpoint", endpointPath, nil, endpoint, endpointField),
 		Entry("changing an endpoint", endpointPath, endpoint, "https://other.example.com", endpointField),
 		Entry("removing an endpoint", endpointPath, endpoint, nil, endpointField),
+		Entry("setting a namespace-qualified Secret name", secretNamePath, "old-credentials", qualifiedSecretName, secretNameField),
 	)
 
 	DescribeTable("allows edits to registration settings", func(path []string, initialValue, updatedValue, expectedValue any) {
@@ -171,7 +176,7 @@ var _ = Describe("DNSRegistration admission", func() {
 		Entry("changing the static address", addressPath, "192.0.2.10", "192.0.2.20", "192.0.2.20"),
 		Entry("setting the poll interval to one minute", pollIntervalPath, "5m", "1m", "1m"),
 		Entry("setting the update cooldown to five minutes", updateCooldownPath, "10m", defaultCooldownValue, defaultCooldownValue),
-		Entry("changing the Secret name", secretNamePath, "old-credentials", "new-credentials", "new-credentials"),
+		Entry("changing the Secret name", secretNamePath, "old-credentials", "ddns.credentials", "ddns.credentials"),
 	)
 })
 

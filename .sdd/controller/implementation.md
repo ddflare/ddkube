@@ -62,12 +62,14 @@ controller behavior.
 
 ## ddflare providers
 
-1. **Wire the ddflare constructor and endpoint guard.** Read the referenced
-   Secret from the registration's namespace on each reconcile and pass those
-   credentials and the provider settings to the selected constructor. Check
-   that custom endpoints require operator opt-in before any credentials Secret
-   read or provider initialization. Cover provider selection, configuration
-   errors, and recovery on the next reconcile after a Secret correction.
+1. **Wire the ddflare providers with their built-in endpoints.** Read the
+   referenced Secret from the registration's namespace on each reconcile and
+   pass the credentials to the selected constructor. Check provider selection,
+   configuration errors, and recovery after a Secret correction. Check that a
+   supplied DDNS endpoint is rejected before the Secret read.
 2. **Distinguish configuration rejections from transient failures.** Apply
    the [provider error policy](update-cooldown.md#provider-error-policy) when
    provider responses carry that distinction.
+
+In a follow-up, remove `spec.provider.endpoint` from the API and configure
+custom endpoints at manager startup using `provider=endpoint` pairs.

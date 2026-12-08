@@ -82,8 +82,8 @@ type DNSProvider struct {
 	// +optional
 	CredentialsSecretRef *CredentialsSecretReference `json:"credentialsSecretRef,omitempty"`
 
-	// Endpoint is an immutable, provider-specific endpoint override for DDNS providers.
-	// ddflare validates the value for the selected provider. ConfigMap ignores it.
+	// Endpoint is immutable. Omit it for DDNS providers, which use their built-in
+	// endpoints. ConfigMap ignores this field.
 	// +optional
 	Endpoint *string `json:"endpoint,omitempty"`
 }
@@ -93,6 +93,8 @@ type CredentialsSecretReference struct {
 	// Name is the name of the credentials Secret.
 	// +required
 	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:XValidation:rule="!format.dns1123Subdomain().validate(self).hasValue()",message="must be a DNS subdomain name such as ddns-credentials"
 	Name string `json:"name"`
 }
 
