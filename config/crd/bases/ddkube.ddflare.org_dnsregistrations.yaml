@@ -56,7 +56,7 @@ spec:
               pollInterval:
                 description: |-
                   PollInterval sets the interval between regular checks and must be at least one minute.
-                  Dynamic registrations use 15 minutes by default. Static registrations set this field to opt in to regular checks.
+                  Dynamic registrations use 5 minutes by default. Static registrations set this field to opt in to regular checks.
                 type: string
                 x-kubernetes-validations:
                 - message: pollInterval must be at least 1m
