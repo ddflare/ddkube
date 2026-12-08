@@ -1,5 +1,11 @@
 # ddkube - AI Agent Guide
 
+## Design and roadmap
+
+Use the reviewed functional spec in `.sdd/` for `DNSRegistration` behavior.
+The roadmap gives the implementation order and links to the detailed plans.
+[Functional spec](.sdd/functional-spec.md) · [Roadmap](.sdd/ROADMAP.md)
+
 ## Project Structure
 
 **Single-group layout (default):**
