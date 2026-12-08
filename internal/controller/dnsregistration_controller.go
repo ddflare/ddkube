@@ -194,19 +194,22 @@ func (r *DNSRegistrationReconciler) managerForRegistration(
 	registration *ddkubev1alpha1.DNSRegistration,
 ) (dnsmanager.Manager, error) {
 	provider := registration.Spec.Provider
-	switch provider.Type {
-	case ddkubev1alpha1.DNSProviderConfigMap:
-		return dnsmanager.NewConfigMap(ctx, r.Client, registration), nil
-	case ddkubev1alpha1.DNSProviderCloudflare, ddkubev1alpha1.DNSProviderDyn, ddkubev1alpha1.DNSProviderNoIP:
-	default:
+
+	if !isProviderTypeValid(provider) {
 		return nil, providerConfigurationError("Select a supported spec.provider.type")
 	}
+	if provider.Type == ddkubev1alpha1.DNSProviderConfigMap {
+		return dnsmanager.NewConfigMap(ctx, r.Client, registration), nil
+	}
+
 	if provider.Endpoint != nil {
 		return nil, providerConfigurationError("Create a DNSRegistration without spec.provider.endpoint to use the provider's built-in endpoint")
 	}
+
 	if provider.CredentialsSecretRef == nil || provider.CredentialsSecretRef.Name == "" {
 		return nil, providerConfigurationError("Set spec.provider.credentialsSecretRef.name to a Secret in this namespace")
 	}
+
 	key := client.ObjectKey{Namespace: registration.Namespace, Name: provider.CredentialsSecretRef.Name}
 	secret := &corev1.Secret{}
 	if err := r.SecretReader.Get(ctx, key, secret); err != nil {
@@ -227,6 +230,18 @@ func (r *DNSRegistrationReconciler) managerForRegistration(
 		return nil, providerConfigurationError(fmt.Sprintf("Check the %s settings and credentials in Secret %s", provider.Type, key))
 	}
 	return manager, nil
+}
+
+func isProviderTypeValid(provider ddkubev1alpha1.DNSProvider) bool {
+	switch provider.Type {
+	case ddkubev1alpha1.DNSProviderCloudflare,
+		ddkubev1alpha1.DNSProviderDyn,
+		ddkubev1alpha1.DNSProviderNoIP,
+		ddkubev1alpha1.DNSProviderConfigMap:
+		return true
+	default:
+		return false
+	}
 }
 
 // resolveObservedIPv4 delegates the lookup to the manager and normalizes its result.
