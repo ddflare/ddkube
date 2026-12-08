@@ -71,15 +71,19 @@ spec:
                     properties:
                       name:
                         description: Name is the name of the credentials Secret.
+                        maxLength: 253
                         minLength: 1
                         type: string
+                        x-kubernetes-validations:
+                        - message: must be a DNS subdomain name such as ddns-credentials
+                          rule: '!format.dns1123Subdomain().validate(self).hasValue()'
                     required:
                     - name
                     type: object
                   endpoint:
                     description: |-
-                      Endpoint is an immutable, provider-specific endpoint override for DDNS providers.
-                      ddflare validates the value for the selected provider. ConfigMap ignores it.
+                      Endpoint is immutable. Omit it for DDNS providers, which use their built-in
+                      endpoints. ConfigMap ignores this field.
                     type: string
                   type:
                     description: Type selects the ConfigMap simulator or a DDNS provider.
