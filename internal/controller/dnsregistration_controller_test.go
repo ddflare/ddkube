@@ -175,22 +175,34 @@ var _ = Describe("DNSRegistration Controller", func() {
 		}
 	}
 
-	DescribeTable("selects the manager from the registration's provider type",
-		func(providerType ddkubev1alpha1.DNSProviderType, expectedAddress string) {
-			registration := registrationFixture.DeepCopy()
-			registration.Spec.Provider.Type = providerType
-			reconciler := newReconciler(registration, configMapFixture)
+	It("selects the ConfigMap manager for a ConfigMap provider", func() {
+		reconciler := newReconciler(registrationFixture.DeepCopy(), configMapFixture)
 
-			_, err := reconciler.Reconcile(ctx, request)
+		_, err := reconciler.Reconcile(ctx, request)
 
-			Expect(err).NotTo(HaveOccurred())
-			current := &ddkubev1alpha1.DNSRegistration{}
-			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
-			Expect(current.Status.LastResolvedAddress).To(Equal(expectedAddress))
-		},
-		Entry("when the provider is ConfigMap", ddkubev1alpha1.DNSProviderConfigMap, desiredAddress),
-		Entry("when the provider is unsupported", ddkubev1alpha1.DNSProviderCloudflare, ""),
+		Expect(err).NotTo(HaveOccurred())
+		current := &ddkubev1alpha1.DNSRegistration{}
+		Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+		Expect(current.Status.LastResolvedAddress).To(Equal(desiredAddress))
+	})
+
+	unsupportedProviderFixture := registrationFixture.DeepCopy()
+	unsupportedProviderFixture.Spec.Provider.Type = "DynDNS"
+	expectedUnsupportedProviderCondition := And(
+		HaveField("Status", metav1.ConditionFalse),
+		HaveField("Reason", "ProviderConfigurationError"),
+		HaveField("Message", "Select a supported spec.provider.type"),
 	)
+	It("reports a configuration error for an unsupported provider type", func() {
+		reconciler := newReconciler(unsupportedProviderFixture.DeepCopy(), nil)
+
+		_, err := reconciler.Reconcile(ctx, request)
+
+		Expect(err).NotTo(HaveOccurred())
+		current := &ddkubev1alpha1.DNSRegistration{}
+		Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+		Expect(meta.FindStatusCondition(current.Status.Conditions, "Ready")).To(expectedUnsupportedProviderCondition)
+	})
 
 	type lookupInput struct {
 		desiredAddress      string
