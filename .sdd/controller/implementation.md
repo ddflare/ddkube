@@ -47,11 +47,15 @@ controller behavior.
 
 ## Retries and recovery
 
-1. **Add an update cooldown.** Default to five minutes between unresolved
-   writes. At or after the cooldown, require a fresh successful mismatch and
-   atomically replace the reservation before retrying. Check failed lookups
-   and the `A` to `B` to `A` case while the write to `B` is still pending.
-2. **Add dynamic address discovery and lookup retries.** Select the desired
+1. **Enforce the update cooldown.** Apply the
+   [write cooldown and retries spec](update-cooldown.md) to every reserved
+   write. Check that confirmation and registration edits leave the deadline
+   in effect, and that a fresh mismatch allows a write after expiry.
+2. **Keep write errors visible during verification.** Save
+   `pendingUpdate.errorMessage` together with `Ready=False` on a provider
+   write error. Check that later lookups can change `Ready` while preserving
+   the message, and that clearing or replacing the reservation removes it.
+3. **Add dynamic address discovery and lookup retries.** Select the desired
    IPv4 from the static field or public discovery. Check the dynamic default
    interval and lookup failure requeues even when a static registration
    omits `pollInterval`.
@@ -64,3 +68,6 @@ controller behavior.
    that custom endpoints require operator opt-in before any credentials Secret
    read or provider initialization. Cover provider selection, configuration
    errors, and recovery on the next reconcile after a Secret correction.
+2. **Distinguish configuration rejections from transient failures.** Apply
+   the [provider error policy](update-cooldown.md#provider-error-policy) when
+   provider responses carry that distinction.

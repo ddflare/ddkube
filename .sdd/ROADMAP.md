@@ -9,10 +9,10 @@ and commit boundaries. Review and verify each change before committing it.
 3. Define the registration API and validation.
 4. [Add the shared manager and ConfigMap backend](controller/implementation.md#shared-manager-and-configmap-backend).
 5. [Reserve and verify one write](controller/implementation.md#one-write-and-verification).
-6. [Add retries and recovery](controller/implementation.md#retries-and-recovery).
+6. [Enforce the write cooldown and add recovery](controller/implementation.md#retries-and-recovery).
 7. [Wire ddflare providers](controller/implementation.md#ddflare-providers).
 
 Write user-facing documentation in `docs/` alongside the MVP.
 
-After the MVP, review provider-specific update errors, verification timing,
+After the MVP, review provider-specific retry delays, verification schedules,
 and whether Secret edits should trigger reconciliation.
