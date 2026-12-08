@@ -200,6 +200,10 @@ spec:
                     description: AttemptedAt is when the controller reserved the write.
                     format: date-time
                     type: string
+                  errorMessage:
+                    description: ErrorMessage describes a provider write error that
+                      occurred during this attempt.
+                    type: string
                 required:
                 - address
                 - attemptedAt
