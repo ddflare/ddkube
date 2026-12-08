@@ -67,9 +67,9 @@ controller behavior.
    pass the credentials to the selected constructor. Check provider selection,
    configuration errors, and recovery after a Secret correction. Check that a
    supplied DDNS endpoint is rejected before the Secret read.
-2. **Distinguish configuration rejections from transient failures.** Apply
-   the [provider error policy](update-cooldown.md#provider-error-policy) when
-   provider responses carry that distinction.
+
+[Provider write rejection handling](provider-write-block.md) is post-MVP and
+starts with a shared ddflare error type.
 
 In a follow-up, remove `spec.provider.endpoint` from the API and configure
 custom endpoints at manager startup using `provider=endpoint` pairs.

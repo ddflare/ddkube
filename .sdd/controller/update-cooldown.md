@@ -62,14 +62,10 @@ backoff are post-MVP work.
 
 ## Provider error policy
 
-The DDNS provider work will distinguish explicit configuration rejections
-from transient failures. Configuration rejections pause writes until the
-problem is corrected. Scheduled polls or a registration edit can pick up
-corrected settings or credentials. Transient write errors keep the pending
-reservation for verification and eventual retry. Both paths honor the saved
-cooldown deadline. Provider rules can require additional waiting or user
-intervention.
-[Dyn update policies](https://help.dyn.com/policies.html)
+For the MVP, every write error follows the pending verification flow. A
+fresh successful lookup showing a mismatch can permit another write once
+the cooldown expires. The [post-MVP provider error plan](provider-write-block.md)
+covers errors that require operator intervention.
 
 ## Acceptance scenarios
 

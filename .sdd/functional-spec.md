@@ -136,10 +136,11 @@ the dynamic poll interval. Preserve the cooldown and clear a pending
 write once DNS confirms its address. A write requires successful discovery
 when `address` is omitted.
 
-Report configuration errors with `Ready=False` and an actionable message,
-pause provider writes, and continue polling at the applicable interval
-when polling is scheduled. The DDNS provider work will distinguish
-explicit configuration rejections from transient provider failures.
+Report configuration errors found during provider setup with `Ready=False`
+and an actionable message. Continue polling at the applicable interval
+when polling is scheduled. Provider write errors follow the verification
+flow. Differentiating and blocking definitive provider rejections is
+[post-MVP work](controller/provider-write-block.md).
 
 ## Acceptance scenarios
 
@@ -153,7 +154,7 @@ explicit configuration rejections from transient provider failures.
   checking DNS again.
 - An already-matching record becomes Ready without a write.
 - See the [write and verification acceptance scenarios](controller/update-cooldown.md#acceptance-scenarios).
-- Invalid credentials are reported. Correcting the Secret allows recovery
+- Missing credentials are reported. Correcting the Secret allows recovery
   on the next scheduled poll or after a registration edit triggers a check.
 - A dynamic registration with no `pollInterval` polls every `5m`.
 - A static registration with no `pollInterval` retries after `5m` when its

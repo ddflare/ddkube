@@ -33,6 +33,9 @@ an estimated cost of `314,582`, and passed CRD installation in envtest.
 
 ## Post-MVP
 
+- [Handle definitive provider write rejections](controller/provider-write-block.md).
+  First expose a shared rejection error in ddflare. Then use it to block
+  writes in ddkube and allow manual recovery while retaining the cooldown.
 - Upgrade ddflare once a release supports cancellation and end-to-end
   deadlines for provider updates. Set a deadline for each provider write.
   [ddflare issue #137](https://github.com/ddflare/ddflare/issues/137)
