@@ -190,7 +190,7 @@ var _ = Describe("DNSRegistration Controller", func() {
 	unsupportedProviderFixture.Spec.Provider.Type = "DynDNS"
 	expectedUnsupportedProviderCondition := And(
 		HaveField("Status", metav1.ConditionFalse),
-		HaveField("Reason", "ProviderConfigurationError"),
+		HaveField("Reason", ddkubev1alpha1.DNSRegistrationReasonProviderConfigurationError),
 		HaveField("Message", "Select a supported spec.provider.type"),
 	)
 	It("reports a configuration error for an unsupported provider type", func() {

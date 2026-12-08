@@ -78,7 +78,7 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			Type:               ddkubev1alpha1.DNSRegistrationConditionReady,
 			ObservedGeneration: registration.Generation,
 			Status:             metav1.ConditionFalse,
-			Reason:             "ProviderConfigurationError",
+			Reason:             ddkubev1alpha1.DNSRegistrationReasonProviderConfigurationError,
 			Message:            configErr.Error(),
 		}
 		return r.saveStatus(ctx, registration, ready, nil, registration.Status.PendingUpdate, registration.Status.UpdateCooldownUntil)

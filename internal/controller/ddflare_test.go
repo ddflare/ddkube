@@ -65,7 +65,7 @@ var _ = Describe("DDNS provider reconciliation", func() {
 	wantConfigFailure := And(
 		HaveField("Status", metav1.ConditionFalse),
 		HaveField("ObservedGeneration", int64(observedGen)),
-		HaveField("Reason", "ProviderConfigurationError"),
+		HaveField("Reason", ddkubev1alpha1.DNSRegistrationReasonProviderConfigurationError),
 	)
 	wantReady := HaveField("Status", metav1.ConditionTrue)
 	pending := &ddkubev1alpha1.PendingUpdate{Address: pendingIP, AttemptedAt: metav1.Unix(attemptedUnix, 0)}

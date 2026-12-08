@@ -101,6 +101,9 @@ type CredentialsSecretReference struct {
 // DNSRegistrationConditionReady reports whether a DNS lookup confirmed the desired address.
 const DNSRegistrationConditionReady = "Ready"
 
+// DNSRegistrationReasonProviderConfigurationError indicates that the provider configuration requires correction.
+const DNSRegistrationReasonProviderConfigurationError = "ProviderConfigurationError"
+
 // DNSRegistrationStatus defines the observed state of DNSRegistration.
 type DNSRegistrationStatus struct {
 	// LastResolvedAddress is the most recent IPv4 address observed for the registration.
