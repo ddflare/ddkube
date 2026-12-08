@@ -219,10 +219,14 @@ func (r *DNSRegistrationReconciler) reserveAndUpdate(
 	}
 
 	if err := manager.Update(registration.Spec.FQDN, pending.Address); err != nil {
-		log.FromContext(ctx).Error(err, "Could not update DNS record", "fqdn", registration.Spec.FQDN, "address", pending.Address)
+		// Provider error text can contain credentials.
+		log.FromContext(ctx).Error(nil, "Could not update DNS record",
+			"fqdn", registration.Spec.FQDN, "address", pending.Address, "errorType", fmt.Sprintf("%T", err))
 		ready.Reason = "UpdateFailed"
-		ready.Message = fmt.Sprintf("Could not update the DNS record: %v", err)
-		if _, statusErr := r.saveStatus(ctx, registration, ready, observedIPv4, registration.Status.PendingUpdate, registration.Status.UpdateCooldownUntil); statusErr != nil {
+		ready.Message = "Could not update the DNS record"
+		failedUpdate := pending.DeepCopy()
+		failedUpdate.ErrorMessage = ready.Message
+		if _, statusErr := r.saveStatus(ctx, registration, ready, observedIPv4, failedUpdate, &cooldownUntil); statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
 	}

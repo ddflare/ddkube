@@ -129,6 +129,10 @@ type PendingUpdate struct {
 	// AttemptedAt is when the controller reserved the write.
 	// +required
 	AttemptedAt metav1.Time `json:"attemptedAt"`
+
+	// ErrorMessage describes a provider write error that occurred during this attempt.
+	// +optional
+	ErrorMessage string `json:"errorMessage,omitempty"`
 }
 
 // +kubebuilder:object:root=true

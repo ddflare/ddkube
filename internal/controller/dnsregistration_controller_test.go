@@ -402,16 +402,19 @@ var _ = Describe("DNSRegistration Controller", func() {
 	)
 
 	const (
-		expectedFirstCheck = time.Minute
-		expectedFailed     = "UpdateFailed"
+		expectedFirstCheck       = time.Minute
+		expectedFailed           = "UpdateFailed"
+		expectedWriteError       = "Could not update the DNS record"
+		expectedWriteErrorStatus = metav1.ConditionFalse
 	)
-	writeTimeout := apierrors.NewTimeoutError("ConfigMap create timed out", 0)
+	writeTimeout := apierrors.NewTimeoutError("provider error containing a synthetic credential", 0)
+	failedConfigMapWrite := interceptor.Funcs{
+		Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
+			return writeTimeout
+		},
+	}
 	It("keeps verification scheduled when the write returns an error", func() {
-		reconciler := newReconciler(registrationFixture.DeepCopy(), nil, interceptor.Funcs{
-			Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
-				return writeTimeout
-			},
-		})
+		reconciler := newReconciler(registrationFixture.DeepCopy(), nil, failedConfigMapWrite)
 		result, err := reconciler.Reconcile(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.RequeueAfter).To(BeNumerically(">", noPollDelay))
@@ -421,7 +424,32 @@ var _ = Describe("DNSRegistration Controller", func() {
 		Expect(current.Status.PendingUpdate).NotTo(BeNil())
 		Expect(current.Status.UpdateCooldownUntil).NotTo(BeNil())
 		Expect(current.Status.UpdateCooldownUntil.Sub(current.Status.PendingUpdate.AttemptedAt.Time)).To(Equal(fixtureCooldown))
-		Expect(meta.FindStatusCondition(current.Status.Conditions, "Ready")).To(HaveField("Reason", expectedFailed))
+	})
+
+	failedRegistrationFixture := registrationFixture.DeepCopy()
+	failedRegistrationFixture.ObjectMeta = metav1.ObjectMeta{
+		GenerateName: "failed-write-",
+		Namespace:    registrationFixture.Namespace,
+	}
+	It("records a provider write failure in status", func() {
+		registration := failedRegistrationFixture.DeepCopy()
+		Expect(k8sClient.Create(ctx, registration)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, registration)
+		key := client.ObjectKeyFromObject(registration)
+
+		watchClient, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		reconciler := &DNSRegistrationReconciler{Client: interceptor.NewClient(watchClient, failedConfigMapWrite)}
+		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+
+		current := &ddkubev1alpha1.DNSRegistration{}
+		Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+		Expect(current.Status.PendingUpdate).To(HaveField("ErrorMessage", expectedWriteError))
+		ready := meta.FindStatusCondition(current.Status.Conditions, "Ready")
+		Expect(ready).To(HaveField("Status", expectedWriteErrorStatus))
+		Expect(ready).To(HaveField("Reason", expectedFailed))
+		Expect(ready).To(HaveField("Message", expectedWriteError))
 	})
 
 	Context("with a reserved write", func() {
@@ -442,6 +470,47 @@ var _ = Describe("DNSRegistration Controller", func() {
 			registration = registrationFixture.DeepCopy()
 			registration.Status.PendingUpdate = dueUpdate
 			registration.Status.UpdateCooldownUntil = &deadline
+		})
+
+		Context("after the provider returned a write error", func() {
+			failedWriteCondition := metav1.Condition{
+				Type:    "Ready",
+				Status:  expectedWriteErrorStatus,
+				Reason:  expectedFailed,
+				Message: expectedWriteError,
+			}
+			BeforeEach(func() {
+				dueUpdate.ErrorMessage = expectedWriteError
+				meta.SetStatusCondition(&registration.Status.Conditions, failedWriteCondition)
+			})
+
+			DescribeTable("preserves the write error while reporting the verification result",
+				func(record *corev1.ConfigMap, expectedStatus metav1.ConditionStatus, expectedReason string) {
+					reconciler := newReconciler(registration, record)
+					_, err := reconciler.Reconcile(ctx, request)
+					Expect(err).NotTo(HaveOccurred())
+
+					current := &ddkubev1alpha1.DNSRegistration{}
+					Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+					Expect(current.Status.PendingUpdate).To(HaveField("ErrorMessage", expectedWriteError))
+					ready := meta.FindStatusCondition(current.Status.Conditions, "Ready")
+					Expect(ready).To(HaveField("Status", expectedStatus))
+					Expect(ready).To(HaveField("Reason", expectedReason))
+				},
+				Entry("when the lookup shows a different address", driftedConfigMap, metav1.ConditionFalse, pendingReason),
+				Entry("when the lookup fails", unownedConfigMap, metav1.ConditionUnknown, "LookupFailed"),
+			)
+
+			It("clears the write error when the lookup confirms the address", func() {
+				reconciler := newReconciler(registration, configMapFixture)
+				_, err := reconciler.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+
+				current := &ddkubev1alpha1.DNSRegistration{}
+				Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+				Expect(current.Status.PendingUpdate).To(BeNil())
+				Expect(meta.FindStatusCondition(current.Status.Conditions, "Ready")).To(HaveField("Reason", matchingObservation.reason))
+			})
 		})
 
 		Context("before the first verification is due", func() {
@@ -579,6 +648,8 @@ var _ = Describe("DNSRegistration Controller", func() {
 
 	Context("after a reservation's cooldown expires", func() {
 		const expectedLookupFailureStatus = metav1.ConditionUnknown
+		expiredFailedUpdate := expiredUpdate.DeepCopy()
+		expiredFailedUpdate.ErrorMessage = expectedWriteError
 		var registration *ddkubev1alpha1.DNSRegistration
 		BeforeEach(func() {
 			registration = registrationFixture.DeepCopy()
@@ -597,6 +668,7 @@ var _ = Describe("DNSRegistration Controller", func() {
 				Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
 				Expect(current.Status.PendingUpdate).NotTo(BeNil())
 				Expect(current.Status.PendingUpdate.AttemptedAt.Time).To(BeTemporally(">", expiredUpdate.AttemptedAt.Time))
+				Expect(current.Status.PendingUpdate.ErrorMessage).To(BeEmpty())
 				Expect(current.Status.UpdateCooldownUntil).NotTo(BeNil())
 				Expect(current.Status.UpdateCooldownUntil.Sub(current.Status.PendingUpdate.AttemptedAt.Time)).To(Equal(configuredLongCooldown.Duration))
 				currentRecord := &corev1.ConfigMap{}
@@ -605,6 +677,7 @@ var _ = Describe("DNSRegistration Controller", func() {
 			},
 			Entry("when the unconfirmed record points to another address", expiredUpdate, driftedConfigMap),
 			Entry("when the unconfirmed record is missing", expiredUpdate, (*corev1.ConfigMap)(nil)),
+			Entry("when the previous write returned an error", expiredFailedUpdate, driftedConfigMap),
 			Entry("when a confirmed record drifts", (*ddkubev1alpha1.PendingUpdate)(nil), driftedConfigMap),
 		)
 
