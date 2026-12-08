@@ -14,5 +14,15 @@ and commit boundaries. Review and verify each change before committing it.
 
 Write user-facing documentation in `docs/` alongside the MVP.
 
-After the MVP, review provider-specific retry delays, verification schedules,
-and whether Secret edits should trigger reconciliation.
+## Post-MVP
+
+- Review provider-specific retry delays, verification schedules, and whether
+  Secret edits should trigger reconciliation.
+- **P2 — Preserve provider write errors across status conflicts.** A
+  registration edit during a provider write can make the status update that
+  records a failure conflict. The reservation survives with an empty
+  `pendingUpdate.errorMessage`. After a fresh read, retry only the status
+  update while the same reservation is pending and preserve any newer `Ready`
+  condition. Reproduce with an annotation edit during a provider call that
+  returns a timeout, then verify the error is saved after exactly one provider
+  call.
