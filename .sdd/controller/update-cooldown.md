@@ -26,10 +26,11 @@ restarts. Changes to `spec.updateCooldown` apply to the next reservation.
 
 Schedule the first verification at `attemptedAt + 1m`, including after a
 provider error or an interrupted reconcile. A reconcile before that time
-waits until verification is due. Later checks follow `spec.pollInterval` or
-the applicable default. A static registration that omits `pollInterval`
-checks every minute while a write is pending. Spec, annotation, and label
-changes can also trigger reconciles. Status-only changes do not.
+waits until verification is due. Later checks follow `spec.pollInterval`
+when set. With the field omitted, dynamic registrations check every `5m`
+and static registrations check every `1m` while a write is pending. Spec,
+annotation, and label changes can also trigger reconciles. Status-only
+changes do not.
 
 On a provider write error, log the failure and set `Ready=False` with reason
 `UpdateFailed`. Save a credential-safe description in both `Ready.message`

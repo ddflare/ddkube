@@ -16,6 +16,11 @@ Write user-facing documentation in `docs/` alongside the MVP.
 
 ## Post-MVP
 
+- **Discover public IPv4 asynchronously.** Use a shared background lookup
+  so reconciliation can read a cached address while the lookup is in flight.
+  Enqueue dynamic registrations when the address or its availability changes.
+  Define cache freshness and write behavior during discovery failures. Skip
+  public IPv4 lookups when only static registrations exist.
 - Review provider-specific retry delays, verification schedules, and whether
   Secret edits should trigger reconciliation.
 - **P2 — Preserve provider write errors across status conflicts.** A

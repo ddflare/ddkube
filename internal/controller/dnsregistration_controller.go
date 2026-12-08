@@ -41,6 +41,7 @@ const (
 	readyConditionType     = "Ready"
 	firstVerificationDelay = time.Minute
 	pendingPollInterval    = time.Minute
+	defaultPollInterval    = 5 * time.Minute
 )
 
 // DNSRegistrationReconciler reconciles a DNSRegistration object
@@ -54,13 +55,13 @@ type DNSRegistrationReconciler struct {
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
 
-// Reconcile observes and updates the DNS record for a static registration.
+// Reconcile observes and updates the DNS record for a registration.
 func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	registration := &ddkubev1alpha1.DNSRegistration{}
 	if err := r.Get(ctx, req.NamespacedName, registration); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if !registration.DeletionTimestamp.IsZero() || registration.Spec.Address == "" {
+	if !registration.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, nil
 	}
 
@@ -123,7 +124,22 @@ func (r *DNSRegistrationReconciler) reconcileObservedAddress(
 	observedIPv4 net.IP,
 ) (ctrl.Result, error) {
 	cooldownUntil := registration.Status.UpdateCooldownUntil
-	desiredIPv4 := parseIPv4(registration.Spec.Address)
+	desiredIPv4, err := selectDesiredIPv4(ctx, registration.Spec.Address)
+	if err != nil {
+		log.FromContext(ctx).Error(err, "Could not discover public IPv4 address")
+		pending := registration.Status.PendingUpdate
+		if pending != nil && observedIPv4 != nil && observedIPv4.Equal(parseIPv4(pending.Address)) {
+			pending = nil
+		}
+		ready := metav1.Condition{
+			Type:               readyConditionType,
+			ObservedGeneration: registration.Generation,
+			Status:             metav1.ConditionUnknown,
+			Reason:             "AddressDiscoveryFailed",
+			Message:            "Could not discover the controller's public IPv4 address",
+		}
+		return r.saveStatus(ctx, registration, ready, observedIPv4, pending, cooldownUntil)
+	}
 	if observedIPv4 != nil && observedIPv4.Equal(desiredIPv4) {
 		ready := metav1.Condition{
 			Type:               readyConditionType,
@@ -181,6 +197,13 @@ func parseIPv4(address string) net.IP {
 	return netutils.ParseIPSloppy(address).To4()
 }
 
+func selectDesiredIPv4(ctx context.Context, staticAddress string) (net.IP, error) {
+	if staticAddress != "" {
+		return parseIPv4(staticAddress), nil
+	}
+	return discoverPublicIPv4(ctx)
+}
+
 func (r *DNSRegistrationReconciler) saveLookupFailure(
 	ctx context.Context,
 	registration *ddkubev1alpha1.DNSRegistration,
@@ -193,7 +216,11 @@ func (r *DNSRegistrationReconciler) saveLookupFailure(
 		Reason:             "LookupFailed",
 		Message:            fmt.Sprintf("Could not resolve the DNS record: %v", lookupErr),
 	}
-	return r.saveStatus(ctx, registration, ready, nil, registration.Status.PendingUpdate, registration.Status.UpdateCooldownUntil)
+	result, err := r.saveStatus(ctx, registration, ready, nil, registration.Status.PendingUpdate, registration.Status.UpdateCooldownUntil)
+	if err == nil && result.RequeueAfter == 0 {
+		result.RequeueAfter = defaultPollInterval
+	}
+	return result, err
 }
 
 func (r *DNSRegistrationReconciler) reserveAndUpdate(
@@ -271,6 +298,8 @@ func (r *DNSRegistrationReconciler) saveStatus(
 	result := ctrl.Result{}
 	if interval := registration.Spec.PollInterval; interval != nil {
 		result.RequeueAfter = interval.Duration
+	} else if registration.Spec.Address == "" {
+		result.RequeueAfter = defaultPollInterval
 	} else if pending != nil {
 		result.RequeueAfter = pendingPollInterval
 	}

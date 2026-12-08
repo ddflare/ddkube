@@ -34,8 +34,10 @@ spec:
 
 - The required `fqdn` identifies the hostname. For a DDNS provider, it
   identifies one existing A record. Use one registration per provider record.
-- `address` sets a static IPv4. Omit it to use the controller's current
-  public IPv4.
+- `address` sets a static IPv4. Omit it to discover the controller's current
+  public IPv4 through `https://api.ipify.org`. The result reflects the
+  controller's network egress. The lookup uses the reconcile context and
+  has a `2s` timeout that includes reading the response.
 - The supported `provider.type` values are `ConfigMap`, `Cloudflare`, `Dyn`,
   and `NoIP`. DDNS providers require `provider.credentialsSecretRef.name`,
   which refers to a Secret in the registration's namespace. ConfigMap
@@ -126,12 +128,17 @@ verification resumes after a restart.
 
 ### Lookup and configuration errors
 
-The lookup retry step schedules transient lookup failures outside
-verification using `spec.pollInterval` or `5m` if omitted. Report
-configuration errors with `Ready=False` and an actionable message, pause
-provider writes, and continue polling at the applicable interval when
-polling is scheduled. The DDNS provider work will distinguish explicit
-configuration rejections from transient provider failures.
+Retry transient DNS lookup failures outside verification using
+`spec.pollInterval` or `5m` if omitted. If public IPv4 discovery fails,
+report `Ready=Unknown` with reason `AddressDiscoveryFailed` and retry at
+the dynamic poll interval. Preserve the cooldown and clear a pending
+write once DNS confirms its address. A write requires successful discovery
+when `address` is omitted.
+
+Report configuration errors with `Ready=False` and an actionable message,
+pause provider writes, and continue polling at the applicable interval
+when polling is scheduled. The DDNS provider work will distinguish
+explicit configuration rejections from transient provider failures.
 
 ## Acceptance scenarios
 

@@ -19,6 +19,10 @@ package controller
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -50,12 +54,62 @@ func (m *fakeDNSManager) Update(_, _ string) error {
 	return nil
 }
 
+type publicIPRoundTrip func(*http.Request) (*http.Response, error)
+
+var publicIPStub atomic.Pointer[publicIPRoundTrip]
+
+type publicIPTransport struct {
+	fallback http.RoundTripper
+}
+
+func init() {
+	// Install the test transport before the suite starts concurrent HTTP clients.
+	fallback := http.DefaultClient.Transport
+	if fallback == nil {
+		fallback = http.DefaultTransport
+	}
+	http.DefaultClient.Transport = publicIPTransport{fallback: fallback}
+}
+
+func (transport publicIPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Hostname() != "api.ipify.org" {
+		return transport.fallback.RoundTrip(req)
+	}
+	stub := publicIPStub.Load()
+	if stub == nil {
+		return nil, errors.New("unexpected public IPv4 discovery in test")
+	}
+	return (*stub)(req)
+}
+
+// stubPublicIPRequest intercepts the lookup for the current serial spec.
+func stubPublicIPRequest(roundTrip publicIPRoundTrip) {
+	publicIPStub.Store(&roundTrip)
+	DeferCleanup(func() { publicIPStub.Store(nil) })
+}
+
+func stubPublicIPLookup(body string, err error) *atomic.Int32 {
+	calls := new(atomic.Int32)
+	stubPublicIPRequest(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})
+	return calls
+}
+
 var _ = Describe("DNSRegistration Controller", func() {
 	const (
 		desiredAddress         = "192.0.2.10"
 		driftedAddress         = "192.0.2.20"
 		previousAddress        = "192.0.2.30"
 		paddedAddress          = "192.000.002.010"
+		publicIPResponseBody   = paddedAddress + "\n"
 		mappedAddress          = "::ffff:192.0.2.10"
 		expectedMismatchReason = "AddressMismatch"
 		recordVersion          = "1"
@@ -105,7 +159,6 @@ var _ = Describe("DNSRegistration Controller", func() {
 		resolvedAddress: desiredAddress,
 		lookupErr:       lookupFailure,
 	}
-
 	newReconciler := func(registration *ddkubev1alpha1.DNSRegistration, record *corev1.ConfigMap, hooks ...interceptor.Funcs) *DNSRegistrationReconciler {
 		builder := fake.NewClientBuilder().
 			WithScheme(k8sClient.Scheme()).
@@ -296,17 +349,21 @@ var _ = Describe("DNSRegistration Controller", func() {
 	})
 
 	const (
-		pollDelay                 = 5 * time.Minute
-		noPollDelay time.Duration = 0
+		pollDelay                           = 2 * time.Minute
+		defaultPollDelay                    = 5 * time.Minute
+		noPollDelay           time.Duration = 0
+		noPublicIPLookupCalls int32         = 0
 	)
 	configuredPoll := &metav1.Duration{
 		Duration: pollDelay,
 	}
-	DescribeTable("schedules the next check when status is already recorded",
-		func(interval *metav1.Duration, record *corev1.ConfigMap, expectedDelay time.Duration) {
+	DescribeTable("DNS requeue delays on a second reconcile with unchanged status", Serial,
+		func(address string, interval *metav1.Duration, record *corev1.ConfigMap, expectedDelay time.Duration) {
 			registration := registrationFixture.DeepCopy()
+			registration.Spec.Address = address
 			registration.Spec.PollInterval = interval
 			reconciler := newReconciler(registration, record)
+			stubPublicIPLookup(publicIPResponseBody, nil)
 			_, err := reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
 
@@ -314,10 +371,43 @@ var _ = Describe("DNSRegistration Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.RequeueAfter).To(Equal(expectedDelay))
 		},
-		Entry("after a match with a poll interval", configuredPoll, configMapFixture, pollDelay),
-		Entry("after a match without a poll interval", (*metav1.Duration)(nil), configMapFixture, noPollDelay),
-		Entry("after a failed lookup with a poll interval", configuredPoll, unownedConfigMap, pollDelay),
+		Entry("uses spec.pollInterval when DNS matches the static address", desiredAddress, configuredPoll, configMapFixture, pollDelay),
+		Entry("skips a timed requeue when DNS matches the static address and spec.pollInterval is omitted",
+			desiredAddress, (*metav1.Duration)(nil), configMapFixture, noPollDelay),
+		Entry("uses spec.pollInterval after a failed DNS lookup for a static registration", desiredAddress, configuredPoll, unownedConfigMap, pollDelay),
+		Entry("uses spec.pollInterval when DNS matches the discovered public IPv4", "", configuredPoll, configMapFixture, pollDelay),
+		Entry("requeues after 5m when DNS matches the discovered public IPv4 and spec.pollInterval is omitted",
+			"", (*metav1.Duration)(nil), configMapFixture, defaultPollDelay),
 	)
+
+	It("skips public IPv4 discovery when spec.address is set", Serial, func() {
+		reconciler := newReconciler(registrationFixture.DeepCopy(), configMapFixture)
+		calls := stubPublicIPLookup(driftedAddress, nil)
+
+		_, err := reconciler.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls.Load()).To(Equal(noPublicIPLookupCalls))
+	})
+
+	It("retries after 5m when the first DNS lookup fails for a static registration without spec.pollInterval", func() {
+		reconciler := newReconciler(registrationFixture.DeepCopy(), unownedConfigMap)
+		result, err := reconciler.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(defaultPollDelay))
+	})
+
+	It("creates the missing DNS record with the discovered public IPv4 when spec.address is omitted", Serial, func() {
+		registration := registrationFixture.DeepCopy()
+		registration.Spec.Address = ""
+		reconciler := newReconciler(registration, nil)
+		stubPublicIPLookup(publicIPResponseBody, nil)
+
+		_, err := reconciler.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		currentRecord := &corev1.ConfigMap{}
+		Expect(reconciler.Get(ctx, request.NamespacedName, currentRecord)).To(Succeed())
+		Expect(currentRecord.Data["address"]).To(Equal(desiredAddress))
+	})
 
 	configuredLongCooldown := &metav1.Duration{Duration: 15 * time.Minute}
 	DescribeTable("persists the reservation and cooldown before creating the ConfigMap",
@@ -549,14 +639,17 @@ var _ = Describe("DNSRegistration Controller", func() {
 			Expect(meta.FindStatusCondition(current.Status.Conditions, "Ready")).To(HaveField("Status", matchingObservation.ready))
 		})
 
-		DescribeTable("polls again while the write is unconfirmed",
-			func(interval *metav1.Duration, expectedDelay time.Duration) {
+		DescribeTable("DNS verification delays while the record differs from the reserved address", Serial,
+			func(address string, interval *metav1.Duration, expectedDelay time.Duration) {
+				registration.Spec.Address = address
 				registration.Spec.PollInterval = interval
 				reconciler := newReconciler(registration, driftedConfigMap)
+				calls := stubPublicIPLookup(publicIPResponseBody, nil)
 
 				result, err := reconciler.Reconcile(ctx, request)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(result.RequeueAfter).To(Equal(expectedDelay))
+				Expect(calls.Load()).To(Equal(noPublicIPLookupCalls))
 				current := &ddkubev1alpha1.DNSRegistration{}
 				Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
 				Expect(current.Status.PendingUpdate).NotTo(BeNil())
@@ -566,8 +659,9 @@ var _ = Describe("DNSRegistration Controller", func() {
 				Expect(reconciler.Get(ctx, request.NamespacedName, currentRecord)).To(Succeed())
 				Expect(currentRecord.ResourceVersion).To(Equal(recordVersion))
 			},
-			Entry("with a configured interval", configuredPoll, pollDelay),
-			Entry("without a configured interval", (*metav1.Duration)(nil), expectedPendingPoll),
+			Entry("checks again at spec.pollInterval for a static registration", desiredAddress, configuredPoll, pollDelay),
+			Entry("checks again after 1m for a static registration without spec.pollInterval", desiredAddress, (*metav1.Duration)(nil), expectedPendingPoll),
+			Entry("checks again after 5m for a dynamic registration without spec.pollInterval", "", (*metav1.Duration)(nil), defaultPollDelay),
 		)
 
 		Context("after the desired address changes", func() {
@@ -648,6 +742,8 @@ var _ = Describe("DNSRegistration Controller", func() {
 
 	Context("after a reservation's cooldown expires", func() {
 		const expectedLookupFailureStatus = metav1.ConditionUnknown
+		const expectedDiscoveryFailureReason = "AddressDiscoveryFailed"
+		discoveryError := errors.New("request timed out")
 		expiredFailedUpdate := expiredUpdate.DeepCopy()
 		expiredFailedUpdate.ErrorMessage = expectedWriteError
 		var registration *ddkubev1alpha1.DNSRegistration
@@ -693,6 +789,64 @@ var _ = Describe("DNSRegistration Controller", func() {
 			currentRecord := &corev1.ConfigMap{}
 			Expect(reconciler.Get(ctx, request.NamespacedName, currentRecord)).To(Succeed())
 			Expect(currentRecord.ResourceVersion).To(Equal(recordVersion))
+		})
+
+		It("retries the DNS write using the newly discovered public IPv4", Serial, func() {
+			registration.Spec.Address = ""
+			reconciler := newReconciler(registration, configMapFixture)
+			stubPublicIPLookup(driftedAddress, nil)
+
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			current := &ddkubev1alpha1.DNSRegistration{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+			Expect(current.Status.PendingUpdate).To(HaveField("Address", driftedAddress))
+			currentRecord := &corev1.ConfigMap{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, currentRecord)).To(Succeed())
+			Expect(currentRecord.Data["address"]).To(Equal(driftedAddress))
+		})
+
+		DescribeTable("keeps the pending DNS write when public IPv4 discovery fails", Serial,
+			func(body string, discoveryErr error, interval *metav1.Duration, expectedDelay time.Duration) {
+				registration.Spec.Address = ""
+				registration.Spec.PollInterval = interval
+				registration.Status.PendingUpdate = expiredFailedUpdate
+				reconciler := newReconciler(registration, driftedConfigMap)
+				stubPublicIPLookup(body, discoveryErr)
+
+				result, err := reconciler.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.RequeueAfter).To(Equal(expectedDelay))
+				current := &ddkubev1alpha1.DNSRegistration{}
+				Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+				Expect(current.Status.PendingUpdate).To(HaveField("Address", expiredFailedUpdate.Address))
+				Expect(current.Status.PendingUpdate).To(HaveField("AttemptedAt.Time", BeTemporally("==", expiredFailedUpdate.AttemptedAt.Time)))
+				Expect(current.Status.PendingUpdate).To(HaveField("ErrorMessage", expiredFailedUpdate.ErrorMessage))
+				Expect(current.Status.UpdateCooldownUntil).To(HaveField("Time", BeTemporally("==", expiredDeadline.Time)))
+				ready := meta.FindStatusCondition(current.Status.Conditions, "Ready")
+				Expect(ready).To(HaveField("Status", metav1.ConditionUnknown))
+				Expect(ready).To(HaveField("Reason", expectedDiscoveryFailureReason))
+				currentRecord := &corev1.ConfigMap{}
+				Expect(reconciler.Get(ctx, request.NamespacedName, currentRecord)).To(Succeed())
+				Expect(currentRecord.ResourceVersion).To(Equal(recordVersion))
+			},
+			Entry("and retries after 5m when the request times out", "", discoveryError, (*metav1.Duration)(nil), defaultPollDelay),
+			Entry("and retries at spec.pollInterval when the response contains an IPv6 address", "2001:db8::1", nil, configuredPoll, pollDelay),
+			Entry("and retries after 5m when the response body is empty", "", nil, (*metav1.Duration)(nil), defaultPollDelay),
+		)
+
+		It("clears the pending write when DNS confirms its address during a public IPv4 lookup failure", Serial, func() {
+			registration.Spec.Address = ""
+			registration.Status.PendingUpdate = expiredFailedUpdate
+			reconciler := newReconciler(registration, configMapFixture)
+			stubPublicIPLookup("", discoveryError)
+
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			current := &ddkubev1alpha1.DNSRegistration{}
+			Expect(reconciler.Get(ctx, request.NamespacedName, current)).To(Succeed())
+			Expect(current.Status.PendingUpdate).To(BeNil())
+			Expect(current.Status.UpdateCooldownUntil).To(HaveField("Time", BeTemporally("==", expiredDeadline.Time)))
 		})
 
 		It("preserves the reservation when the verification lookup fails", func() {
