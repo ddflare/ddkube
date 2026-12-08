@@ -98,6 +98,9 @@ type CredentialsSecretReference struct {
 	Name string `json:"name"`
 }
 
+// DNSRegistrationConditionReady reports whether a DNS lookup confirmed the desired address.
+const DNSRegistrationConditionReady = "Ready"
+
 // DNSRegistrationStatus defines the observed state of DNSRegistration.
 type DNSRegistrationStatus struct {
 	// LastResolvedAddress is the most recent IPv4 address observed for the registration.

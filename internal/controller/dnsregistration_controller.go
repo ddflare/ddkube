@@ -40,7 +40,6 @@ import (
 )
 
 const (
-	readyConditionType     = "Ready"
 	firstVerificationDelay = time.Minute
 	pendingPollInterval    = time.Minute
 	defaultPollInterval    = 5 * time.Minute
@@ -76,7 +75,7 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	manager, err := r.managerForRegistration(ctx, registration)
 	if configErr, ok := errors.AsType[providerConfigurationError](err); ok {
 		ready := metav1.Condition{
-			Type:               readyConditionType,
+			Type:               ddkubev1alpha1.DNSRegistrationConditionReady,
 			ObservedGeneration: registration.Generation,
 			Status:             metav1.ConditionFalse,
 			Reason:             "ProviderConfigurationError",
@@ -126,7 +125,7 @@ func (r *DNSRegistrationReconciler) reconcilePendingUpdate(
 	}
 
 	ready := metav1.Condition{
-		Type:               readyConditionType,
+		Type:               ddkubev1alpha1.DNSRegistrationConditionReady,
 		ObservedGeneration: registration.Generation,
 		Status:             metav1.ConditionFalse,
 		Reason:             "UpdatePending",
@@ -150,7 +149,7 @@ func (r *DNSRegistrationReconciler) reconcileObservedAddress(
 			pending = nil
 		}
 		ready := metav1.Condition{
-			Type:               readyConditionType,
+			Type:               ddkubev1alpha1.DNSRegistrationConditionReady,
 			ObservedGeneration: registration.Generation,
 			Status:             metav1.ConditionUnknown,
 			Reason:             "AddressDiscoveryFailed",
@@ -160,7 +159,7 @@ func (r *DNSRegistrationReconciler) reconcileObservedAddress(
 	}
 	if observedIPv4 != nil && observedIPv4.Equal(desiredIPv4) {
 		ready := metav1.Condition{
-			Type:               readyConditionType,
+			Type:               ddkubev1alpha1.DNSRegistrationConditionReady,
 			ObservedGeneration: registration.Generation,
 			Status:             metav1.ConditionTrue,
 			Reason:             "AddressMatches",
@@ -170,7 +169,7 @@ func (r *DNSRegistrationReconciler) reconcileObservedAddress(
 	}
 
 	ready := metav1.Condition{
-		Type:               readyConditionType,
+		Type:               ddkubev1alpha1.DNSRegistrationConditionReady,
 		ObservedGeneration: registration.Generation,
 		Status:             metav1.ConditionFalse,
 		Reason:             "AddressMismatch",
@@ -272,7 +271,7 @@ func (r *DNSRegistrationReconciler) saveLookupFailure(
 	lookupErr error,
 ) (ctrl.Result, error) {
 	ready := metav1.Condition{
-		Type:               readyConditionType,
+		Type:               ddkubev1alpha1.DNSRegistrationConditionReady,
 		ObservedGeneration: registration.Generation,
 		Status:             metav1.ConditionUnknown,
 		Reason:             "LookupFailed",

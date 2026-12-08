@@ -102,7 +102,7 @@ var _ = Describe("DDNS provider reconciliation", func() {
 		return result, updated
 	}
 	ready := func(reg *ddkubev1alpha1.DNSRegistration) *metav1.Condition {
-		return meta.FindStatusCondition(reg.Status.Conditions, readyConditionType)
+		return meta.FindStatusCondition(reg.Status.Conditions, ddkubev1alpha1.DNSRegistrationConditionReady)
 	}
 
 	DescribeTable("rejects a custom endpoint before reading its credentials", func(endpoint string) {
