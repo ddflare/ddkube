@@ -43,7 +43,7 @@ type DNSRegistrationSpec struct {
 	Provider DNSProvider `json:"provider"`
 
 	// PollInterval sets the interval between regular checks and must be at least one minute.
-	// Dynamic registrations use 15 minutes by default. Static registrations set this field to opt in to regular checks.
+	// Dynamic registrations use 5 minutes by default. Static registrations set this field to opt in to regular checks.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="pollInterval must be at least 1m"
 	PollInterval *metav1.Duration `json:"pollInterval,omitempty"`

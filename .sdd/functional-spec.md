@@ -51,7 +51,7 @@ spec:
   DDNS providers. Use a new registration for a different target. The address,
   poll interval, update cooldown, and credential reference can change.
 - `pollInterval` sets regular checks and has a minimum of `1m`. Dynamic
-  registrations default to `15m`. Static registrations opt into regular
+  registrations default to `5m`. Static registrations opt into regular
   polling by setting it. With the field omitted, a healthy static
   registration observes external changes only when another event triggers
   reconciliation.
@@ -127,7 +127,7 @@ verification resumes after a restart.
 ### Lookup and configuration errors
 
 The lookup retry step schedules transient lookup failures outside
-verification using `spec.pollInterval` or `15m` if omitted. Report
+verification using `spec.pollInterval` or `5m` if omitted. Report
 configuration errors with `Ready=False` and an actionable message, pause
 provider writes, and continue polling at the applicable interval when
 polling is scheduled. The DDNS provider work will distinguish explicit
@@ -147,7 +147,8 @@ configuration rejections from transient provider failures.
 - See the [write and verification acceptance scenarios](controller/update-cooldown.md#acceptance-scenarios).
 - Invalid credentials are reported. Correcting the Secret allows recovery
   on the next scheduled poll or after a registration edit triggers a check.
-- A static registration with no `pollInterval` retries after a transient
-  failure on its first lookup.
+- A dynamic registration with no `pollInterval` polls every `5m`.
+- A static registration with no `pollInterval` retries after `5m` when its
+  first lookup fails transiently.
 - Static registrations use timed checks during verification and opt into
   regular polling through `spec.pollInterval`.

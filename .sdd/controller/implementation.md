@@ -56,9 +56,9 @@ controller behavior.
    write error. Check that later lookups can change `Ready` while preserving
    the message, and that clearing or replacing the reservation removes it.
 3. **Add dynamic address discovery and lookup retries.** Select the desired
-   IPv4 from the static field or public discovery. Check the dynamic default
-   interval and lookup failure requeues even when a static registration
-   omits `pollInterval`.
+   IPv4 from the static field or public discovery. Check that dynamic polls
+   and transient lookup retries outside verification use `spec.pollInterval`
+   or `5m` when omitted, including retries for static registrations.
 
 ## ddflare providers
 
