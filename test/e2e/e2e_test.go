@@ -29,7 +29,11 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	ddkubev1alpha1 "github.com/ddflare/ddkube/api/v1alpha1"
 	"github.com/ddflare/ddkube/test/utils"
 )
 
@@ -44,6 +48,12 @@ const metricsServiceName = "ddkube-controller-manager-metrics-service"
 
 // metricsRoleBindingName is the name of the RBAC that will be created to allow get the metrics data
 const metricsRoleBindingName = "ddkube-metrics-binding"
+
+// registrationNamespace is where the DNSRegistration scenario applies the samples
+const registrationNamespace = "ddkube-e2e"
+
+// sampleRegistrationName is the name of the DNSRegistration in config/samples
+const sampleRegistrationName = "dnsregistration-sample"
 
 var _ = Describe("Manager", Ordered, func() {
 	var controllerPodName string
@@ -79,6 +89,10 @@ var _ = Describe("Manager", Ordered, func() {
 	AfterAll(func() {
 		By("cleaning up the curl pod for metrics")
 		cmd := exec.Command("kubectl", "delete", "pod", "curl-metrics", "-n", namespace)
+		_, _ = utils.Run(cmd)
+
+		By("removing the DNSRegistration namespace")
+		cmd = exec.Command("kubectl", "delete", "ns", registrationNamespace, "--ignore-not-found")
 		_, _ = utils.Run(cmd)
 
 		By("undeploying the controller-manager")
@@ -124,6 +138,25 @@ var _ = Describe("Manager", Ordered, func() {
 				_, _ = fmt.Fprintf(GinkgoWriter, "Metrics logs:\n %s", metricsOutput)
 			} else {
 				_, _ = fmt.Fprintf(GinkgoWriter, "Failed to get curl-metrics logs: %s", err)
+			}
+
+			By("Fetching DNSRegistration namespace events")
+			cmd = exec.Command("kubectl", "get", "events", "-n", registrationNamespace, "--sort-by=.lastTimestamp")
+			registrationEvents, err := utils.Run(cmd)
+			if err == nil {
+				_, _ = fmt.Fprintf(GinkgoWriter, "DNSRegistration namespace events:\n%s", registrationEvents)
+			} else {
+				_, _ = fmt.Fprintf(GinkgoWriter, "Failed to get DNSRegistration namespace events: %s", err)
+			}
+
+			By("Fetching DNSRegistrations and ConfigMaps")
+			cmd = exec.Command("kubectl", "get", "dnsregistrations,configmaps",
+				"-n", registrationNamespace, "-o", "yaml")
+			registrationsOutput, err := utils.Run(cmd)
+			if err == nil {
+				_, _ = fmt.Fprintf(GinkgoWriter, "DNSRegistrations and ConfigMaps:\n%s", registrationsOutput)
+			} else {
+				_, _ = fmt.Fprintf(GinkgoWriter, "Failed to get DNSRegistrations and ConfigMaps: %s", err)
 			}
 
 			By("Fetching controller manager pod description")
@@ -269,16 +302,72 @@ var _ = Describe("Manager", Ordered, func() {
 		})
 
 		// +kubebuilder:scaffold:e2e-webhooks-checks
+	})
 
-		// TODO: Customize the e2e test suite with scenarios specific to your project.
-		// Consider applying sample/CR(s) and check their status and/or verifying
-		// the reconciliation by using the metrics, i.e.:
-		// metricsOutput, err := getMetricsOutput()
-		// Expect(err).NotTo(HaveOccurred(), "Failed to retrieve logs from curl pod")
-		// Expect(metricsOutput).To(ContainSubstring(
-		//    fmt.Sprintf(`controller_runtime_reconcile_total{controller="%s",result="success"} 1`,
-		//    strings.ToLower(<Kind>),
-		// ))
+	Context("DNSRegistration", func() {
+		It("should write and verify the ConfigMap sample", func() {
+			By("creating the DNSRegistration namespace")
+			cmd := exec.Command("kubectl", "create", "ns", registrationNamespace)
+			_, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create the DNSRegistration namespace")
+
+			By("applying the samples")
+			cmd = exec.Command("kubectl", "apply", "-k", "config/samples", "-n", registrationNamespace)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to apply the samples")
+
+			By("waiting for the registration to become Ready")
+			var registration ddkubev1alpha1.DNSRegistration
+			verifyRegistrationReady := func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "dnsregistration", sampleRegistrationName,
+					"-n", registrationNamespace, "-o", "json")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				var current ddkubev1alpha1.DNSRegistration
+				g.Expect(json.Unmarshal([]byte(output), &current)).To(Succeed())
+
+				ready := meta.FindStatusCondition(current.Status.Conditions,
+					ddkubev1alpha1.DNSRegistrationConditionReady)
+				g.Expect(ready).NotTo(BeNil(), "Ready condition not set")
+				g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
+				g.Expect(ready.Reason).To(Equal("AddressMatches"))
+				g.Expect(current.Status.LastResolvedAddress).To(Equal("192.0.2.10"))
+				registration = current
+			}
+			// The first write is verified after a one-minute delay.
+			Eventually(verifyRegistrationReady, 3*time.Minute).Should(Succeed())
+
+			By("checking the ConfigMap record and its owner")
+			cmd = exec.Command("kubectl", "get", "configmap", sampleRegistrationName,
+				"-n", registrationNamespace, "-o", "json")
+			output, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to get the ConfigMap record")
+			var record corev1.ConfigMap
+			Expect(json.Unmarshal([]byte(output), &record)).To(Succeed())
+			Expect(record.Data).To(HaveKeyWithValue("address", "192.0.2.10"))
+			Expect(record.Data).To(HaveKeyWithValue("fqdn", "demo.example.com"))
+			Expect(record.OwnerReferences).To(HaveLen(1))
+			owner := record.OwnerReferences[0]
+			Expect(owner.Kind).To(Equal("DNSRegistration"))
+			Expect(owner.Name).To(Equal(sampleRegistrationName))
+			Expect(owner.UID).To(Equal(registration.UID))
+			Expect(owner.Controller).To(HaveValue(BeTrue()))
+
+			By("deleting the samples")
+			cmd = exec.Command("kubectl", "delete", "-k", "config/samples", "-n", registrationNamespace)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to delete the samples")
+
+			By("waiting for the ConfigMap record to be garbage-collected")
+			verifyRecordDeleted := func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "configmap", sampleRegistrationName,
+					"-n", registrationNamespace, "--ignore-not-found", "-o", "name")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(BeEmpty(), "ConfigMap record still exists")
+			}
+			Eventually(verifyRecordDeleted, time.Minute).Should(Succeed())
+		})
 	})
 })
 
