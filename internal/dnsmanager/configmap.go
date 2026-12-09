@@ -36,15 +36,25 @@ const (
 
 type configMapDNSManager struct {
 	// The manager uses the reconcile context for its Kubernetes calls.
-	ctx          context.Context
+	ctx context.Context
+	// reader reads the record directly from the API server. A cached client
+	// would start an informer over every ConfigMap in the cluster.
+	reader       client.Reader
 	client       client.Client
 	registration *ddkubev1alpha1.DNSRegistration
 }
 
 // NewConfigMap returns a manager for the registration's simulated DNS record.
-func NewConfigMap(ctx context.Context, kubeClient client.Client, registration *ddkubev1alpha1.DNSRegistration) Manager {
+// It reads the record through reader and writes it through kubeClient.
+func NewConfigMap(
+	ctx context.Context,
+	reader client.Reader,
+	kubeClient client.Client,
+	registration *ddkubev1alpha1.DNSRegistration,
+) Manager {
 	return &configMapDNSManager{
 		ctx:          ctx,
+		reader:       reader,
 		client:       kubeClient,
 		registration: registration,
 	}
@@ -96,7 +106,7 @@ func (m *configMapDNSManager) Update(fqdn, address string) error {
 func (m *configMapDNSManager) getOwnedConfigMap() (*corev1.ConfigMap, error) {
 	key := client.ObjectKeyFromObject(m.registration)
 	record := &corev1.ConfigMap{}
-	if err := m.client.Get(m.ctx, key, record); err != nil {
+	if err := m.reader.Get(m.ctx, key, record); err != nil {
 		return nil, err
 	}
 	if !metav1.IsControlledBy(record, m.registration) {

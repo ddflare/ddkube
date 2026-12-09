@@ -48,8 +48,10 @@ const (
 // DNSRegistrationReconciler reconciles a DNSRegistration object
 type DNSRegistrationReconciler struct {
 	client.Client
-	Scheme       *runtime.Scheme
-	SecretReader client.Reader
+	Scheme *runtime.Scheme
+	// APIReader reads credentials Secrets and ConfigMap records without the
+	// manager cache, so the controller does not cache them cluster-wide.
+	APIReader client.Reader
 }
 
 type providerConfigurationError string
@@ -59,7 +61,7 @@ func (e providerConfigurationError) Error() string { return string(e) }
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=ddkube.ddflare.org,resources=dnsregistrations/finalizers,verbs=update
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;create;update
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 
 // Reconcile observes and updates the DNS record for a registration.
@@ -198,7 +200,7 @@ func (r *DNSRegistrationReconciler) managerForRegistration(
 		return nil, providerConfigurationError("Select a supported spec.provider.type")
 	}
 	if provider.Type == ddkubev1alpha1.DNSProviderConfigMap {
-		return dnsmanager.NewConfigMap(ctx, r.Client, registration), nil
+		return dnsmanager.NewConfigMap(ctx, r.APIReader, r.Client, registration), nil
 	}
 
 	if provider.Endpoint != nil {
@@ -211,7 +213,7 @@ func (r *DNSRegistrationReconciler) managerForRegistration(
 
 	key := client.ObjectKey{Namespace: registration.Namespace, Name: provider.CredentialsSecretRef.Name}
 	secret := &corev1.Secret{}
-	if err := r.SecretReader.Get(ctx, key, secret); err != nil {
+	if err := r.APIReader.Get(ctx, key, secret); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, providerConfigurationError(fmt.Sprintf("Create the referenced credentials Secret %s", key))
 		}
@@ -369,7 +371,7 @@ func (r *DNSRegistrationReconciler) saveStatus(
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *DNSRegistrationReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	r.SecretReader = mgr.GetAPIReader()
+	r.APIReader = mgr.GetAPIReader()
 	registrationChanges := predicate.Or(
 		predicate.GenerationChangedPredicate{},
 		predicate.AnnotationChangedPredicate{},

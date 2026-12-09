@@ -17,11 +17,15 @@ limitations under the License.
 package controller
 
 import (
+	"context"
+	"errors"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	ddkubev1alpha1 "github.com/ddflare/ddkube/api/v1alpha1"
 	"github.com/ddflare/ddkube/internal/dnsmanager"
@@ -50,18 +54,19 @@ var _ = Describe("ConfigMap DNS manager", func() {
 
 	var (
 		manager           dnsmanager.Manager
+		registration      *ddkubev1alpha1.DNSRegistration
 		recordKey         client.ObjectKey
 		registrationOwner metav1.OwnerReference
 	)
 
 	BeforeEach(func() {
-		registration := registrationFixture.DeepCopy()
+		registration = registrationFixture.DeepCopy()
 		Expect(k8sClient.Create(ctx, registration)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ctx, registration)
 
 		recordKey = client.ObjectKeyFromObject(registration)
 		registrationOwner = *metav1.NewControllerRef(registration, ddkubev1alpha1.SchemeGroupVersion.WithKind("DNSRegistration"))
-		manager = dnsmanager.NewConfigMap(ctx, k8sClient, registration)
+		manager = dnsmanager.NewConfigMap(ctx, k8sClient, k8sClient, registration)
 	})
 
 	createConfigMap := func(data map[string]string, owners ...metav1.OwnerReference) *corev1.ConfigMap {
@@ -175,6 +180,38 @@ var _ = Describe("ConfigMap DNS manager", func() {
 			err := manager.Update(fqdn, address)
 
 			Expect(err).To(expectedError)
+			record := &corev1.ConfigMap{}
+			Expect(k8sClient.Get(ctx, recordKey, record)).To(Succeed())
+			Expect(record.Data).To(Equal(expectedData))
+		})
+	})
+
+	Context("with a writer that cannot read ConfigMaps", func() {
+		data := map[string]string{addressKey: previousIP, fqdnKey: fqdn}
+		expectedData := map[string]string{addressKey: address, fqdnKey: fqdn}
+
+		BeforeEach(func() {
+			createConfigMap(data, registrationOwner)
+			watchClient, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			writer := interceptor.NewClient(watchClient, interceptor.Funcs{
+				Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+					return errors.New("the writer must not read ConfigMap records")
+				},
+			})
+			manager = dnsmanager.NewConfigMap(ctx, k8sClient, writer, registration)
+		})
+
+		It("reads the record through the reader", func() {
+			actualAddress, err := manager.Resolve(fqdn)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(actualAddress).To(Equal(previousIP))
+		})
+
+		It("updates the record after reading it through the reader", func() {
+			Expect(manager.Update(fqdn, address)).To(Succeed())
+
 			record := &corev1.ConfigMap{}
 			Expect(k8sClient.Get(ctx, recordKey, record)).To(Succeed())
 			Expect(record.Data).To(Equal(expectedData))

@@ -170,8 +170,10 @@ var _ = Describe("DNSRegistration Controller", func() {
 		if len(hooks) > 0 {
 			builder.WithInterceptorFuncs(hooks[0])
 		}
+		kubeClient := builder.Build()
 		return &DNSRegistrationReconciler{
-			Client: builder.Build(),
+			Client:    kubeClient,
+			APIReader: kubeClient,
 		}
 	}
 
@@ -541,7 +543,8 @@ var _ = Describe("DNSRegistration Controller", func() {
 
 		watchClient, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
 		Expect(err).NotTo(HaveOccurred())
-		reconciler := &DNSRegistrationReconciler{Client: interceptor.NewClient(watchClient, failedConfigMapWrite)}
+		kubeClient := interceptor.NewClient(watchClient, failedConfigMapWrite)
+		reconciler := &DNSRegistrationReconciler{Client: kubeClient, APIReader: kubeClient}
 		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 

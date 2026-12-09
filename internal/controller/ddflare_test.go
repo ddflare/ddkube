@@ -92,7 +92,7 @@ var _ = Describe("DDNS provider reconciliation", func() {
 				return underlying.Get(ctx, key, obj, opts...)
 			},
 		})
-		return &DNSRegistrationReconciler{Client: kubeClient, SecretReader: secretReader}
+		return &DNSRegistrationReconciler{Client: kubeClient, APIReader: secretReader}
 	}
 	runReconcile := func(reconciler *DNSRegistrationReconciler) (reconcile.Result, *ddkubev1alpha1.DNSRegistration) {
 		result, err := reconciler.Reconcile(ctx, request)
