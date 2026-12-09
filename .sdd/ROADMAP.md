@@ -31,6 +31,25 @@ directly when present. It distinguishes omission from an empty string, had
 an estimated cost of `314,582`, and passed CRD installation in envtest.
 [Validation rule](../api/v1alpha1/dnsregistration_types.go)
 
+## Release readiness
+
+The MVP behavior is complete. These slices make the first release (v0.1.0)
+installable and usable by others. As with the MVP, detail and review each
+slice in its own file before implementing it.
+
+The build and tests have not been verified locally since the MVP slices
+landed. `make test` and `make lint` download setup-envtest, the envtest
+binaries, and golangci-lint into `bin/`. Ask before running them the first
+time.
+
+1. [Read ConfigMaps without a cluster-wide cache](release/configmap-reads.md)
+2. [Reconcile registrations concurrently](release/concurrent-reconciles.md)
+3. [Add printer columns](release/printer-columns.md)
+4. [Make the samples apply cleanly](release/samples.md)
+5. [Add a DNSRegistration e2e scenario](release/e2e.md)
+6. [Write the README](release/readme.md)
+7. [Publish an installable release](release/distribution.md)
+
 ## Post-MVP
 
 - [Handle definitive provider write rejections](controller/provider-write-block.md).
