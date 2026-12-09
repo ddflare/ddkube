@@ -145,6 +145,13 @@ type PendingUpdate struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="FQDN",type=string,JSONPath=".spec.fqdn"
+// +kubebuilder:printcolumn:name="Provider",type=string,JSONPath=".spec.provider.type",priority=1
+// +kubebuilder:printcolumn:name="Desired",type=string,JSONPath=".spec.address"
+// +kubebuilder:printcolumn:name="Resolved",type=string,JSONPath=".status.lastResolvedAddress"
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
+// +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=".status.conditions[?(@.type==\"Ready\")].reason",priority=1
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=".metadata.creationTimestamp"
 
 // DNSRegistration is the Schema for the dnsregistrations API
 type DNSRegistration struct {

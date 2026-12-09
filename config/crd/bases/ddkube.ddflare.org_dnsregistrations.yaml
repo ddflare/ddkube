@@ -14,7 +14,31 @@ spec:
     singular: dnsregistration
   scope: Namespaced
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.fqdn
+      name: FQDN
+      type: string
+    - jsonPath: .spec.provider.type
+      name: Provider
+      priority: 1
+      type: string
+    - jsonPath: .spec.address
+      name: Desired
+      type: string
+    - jsonPath: .status.lastResolvedAddress
+      name: Resolved
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
         description: DNSRegistration is the Schema for the dnsregistrations API
