@@ -85,7 +85,9 @@ a check. The registration's status carries verification state across
 reconciles and restarts.
 
 The ConfigMap manager receives the Kubernetes client and registration it
-will serve. It operates on a ConfigMap with the same name and namespace as
+will serve. It reads the record directly from the API server and writes
+through the client, so the controller never caches ConfigMaps
+cluster-wide. It operates on a ConfigMap with the same name and namespace as
 the registration. `Resolve` reads `data.address`. A missing ConfigMap yields
 an empty address and a successful lookup so the controller can reserve the
 first write. `Update` creates or updates the owned ConfigMap. The backend

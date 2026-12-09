@@ -1,6 +1,6 @@
 # Read ConfigMaps without a cluster-wide cache
 
-Status: proposed. Detail and review before implementing.
+Status: implemented.
 [Roadmap](../ROADMAP.md#release-readiness)
 
 ## Problem
@@ -43,9 +43,19 @@ add little load.
 1. Read ConfigMap records without the manager cache.
 2. Generate manifests for uncached ConfigMap reads.
 
-## Open questions
+## Decision
 
-- Uncached reads or a cache restricted by a label selector on owned
-  ConfigMaps? A label selector would hide existing ConfigMaps that lack the
-  label. `Resolve` would then report a missing record and `Update` would
-  fail on create. Uncached reads avoid that migration.
+Read the record with an uncached GET instead of watching owned ConfigMaps.
+
+- The ConfigMap backend simulates an external DNS provider. The
+  [functional spec](../functional-spec.md) has the controller see manual
+  edits and deletion on its next lookup, as it would at a DDNS provider,
+  which cannot be watched. A watch would make the simulator react faster
+  than any real provider and bypass the polling and verification paths it
+  exists to exercise.
+- `Owns(&corev1.ConfigMap{})` alone still caches every ConfigMap in the
+  cluster. Bounding it would need a label on each record, a label-selected
+  cache in `cmd/main.go`, and cluster-wide `list;watch` RBAC, which RBAC
+  cannot restrict by label.
+- One GET per reconcile is cheap, since polls run at most once a minute,
+  and the RBAC drops to `get;create;update`.
