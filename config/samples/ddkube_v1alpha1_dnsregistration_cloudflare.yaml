@@ -1,3 +1,15 @@
+# Create the Secret first, then apply this file with kubectl apply -f.
+# The token is a Cloudflare API token with zone read and DNS edit
+# permissions for the target zone.
+#
+# apiVersion: v1
+# kind: Secret
+# metadata:
+#   name: cloudflare-credentials
+# type: Opaque
+# stringData:
+#   token: <Cloudflare API token>
+# ---
 apiVersion: ddkube.ddflare.org/v1alpha1
 kind: DNSRegistration
 metadata:

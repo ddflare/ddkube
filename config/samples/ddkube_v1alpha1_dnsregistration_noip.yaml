@@ -1,3 +1,14 @@
+# Create the Secret first, then apply this file with kubectl apply -f.
+# The token is your No-IP update credentials in username:password form.
+#
+# apiVersion: v1
+# kind: Secret
+# metadata:
+#   name: noip-credentials
+# type: Opaque
+# stringData:
+#   token: <username>:<password>
+# ---
 apiVersion: ddkube.ddflare.org/v1alpha1
 kind: DNSRegistration
 metadata:
