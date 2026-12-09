@@ -22,8 +22,12 @@ Rewrite the README for users who install the operator:
   dnsregistrations`.
 - DDNS setup: a short example with a link to
   [the provider docs](../../docs/providers.md).
-- Status: `Ready` reasons, `pendingUpdate`, and `updateCooldownUntil`.
-- Known limitations: link to the provider known issues.
+- Status: the `kubectl get` columns, including that a blank `Desired`
+  means the controller's public IPv4, `Ready` reasons, `pendingUpdate`, and
+  `updateCooldownUntil`.
+- Known limitations: state that the release is an alpha and not ready
+  for production, and link to the provider known issues, starting with
+  [provider update deadlines](../../docs/providers.md#provider-update-deadlines).
 - Uninstall, contributing, and license.
 
 ## Acceptance checks

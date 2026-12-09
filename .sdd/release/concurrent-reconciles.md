@@ -1,6 +1,6 @@
 # Reconcile registrations concurrently
 
-Status: proposed. Detail and review before implementing.
+Status: skipped. See the [decision](#decision).
 [Roadmap](../ROADMAP.md#release-readiness)
 
 ## Problem
@@ -23,18 +23,12 @@ every registration. [Known issue](../../docs/providers.md#provider-update-deadli
 controller-runtime never reconciles the same key concurrently, so the
 reservation and cooldown flow is unchanged.
 
-## Acceptance checks
+## Decision
 
-- A test with a manager whose `Update` blocks shows that a second
-  registration still becomes Ready.
-- The flag rejects values below `1`.
-
-## Commits
-
-1. Reconcile DNS registrations concurrently.
-
-## Open questions
-
-- Default value: `4` or another number?
-- Is a flag needed, or is a fixed value enough until ddflare supports
-  deadlines?
+Skipped for the first release. More workers would only delay the outage
+until every worker is stalled, and the fix belongs in ddflare: cancellation
+and a deadline for the entire provider update. The first release is labeled
+v0.1.0-alpha and is not ready for production. The
+[known issue](../../docs/providers.md#provider-update-deadlines) stays as it
+is, and the post-MVP ddflare upgrade gates leaving alpha.
+[Roadmap](../ROADMAP.md#post-mvp)

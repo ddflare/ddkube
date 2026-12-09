@@ -33,9 +33,14 @@ an estimated cost of `314,582`, and passed CRD installation in envtest.
 
 ## Release readiness
 
-The MVP behavior is complete. These slices make the first release (v0.1.0)
-installable and usable by others. As with the MVP, detail and review each
-slice in its own file before implementing it.
+The MVP behavior is complete. These slices make the first release
+(v0.1.0-alpha) installable and usable by others. As with the MVP, detail and
+review each slice in its own file before implementing it.
+
+The first release is an alpha and is not ready for production. A stalled
+provider update blocks reconciliation for every registration until ddflare
+supports provider deadlines.
+[ddflare issue #137](https://github.com/ddflare/ddflare/issues/137)
 
 The build and tests have not been verified locally since the MVP slices
 landed. `make test` and `make lint` download setup-envtest, the envtest
@@ -43,7 +48,8 @@ binaries, and golangci-lint into `bin/`. Ask before running them the first
 time.
 
 1. [Read ConfigMaps without a cluster-wide cache](release/configmap-reads.md)
-2. [Reconcile registrations concurrently](release/concurrent-reconciles.md)
+2. ~~Reconcile registrations concurrently~~: skipped, see the
+   [decision](release/concurrent-reconciles.md#decision).
 3. [Add printer columns](release/printer-columns.md)
 4. [Make the samples apply cleanly](release/samples.md)
 5. [Add a DNSRegistration e2e scenario](release/e2e.md)
@@ -57,6 +63,7 @@ time.
   writes in ddkube and allow manual recovery while retaining the cooldown.
 - Upgrade ddflare once a release supports cancellation and end-to-end
   deadlines for provider updates. Set a deadline for each provider write.
+  This gates the first release that is not an alpha.
   [ddflare issue #137](https://github.com/ddflare/ddflare/issues/137)
 - Upgrade ddflare when its Cloudflare backend enforces the single DNS-only
   A record requirement before writing. The MVP relies on users to select a

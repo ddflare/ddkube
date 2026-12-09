@@ -17,7 +17,7 @@ Status: proposed. Detail and review before implementing.
 - Generate `dist/install.yaml` with `make build-installer` for each release
   and commit it at the release tag.
 - Document installing from the bundle URL in the README.
-- Before tagging ddkube `v0.1.0`, tag a ddflare release with the required
+- Before tagging ddkube `v0.1.0-alpha`, tag a ddflare release with the required
   changes and depend on that tag.
 - Optionally, add a GitHub workflow that builds and pushes a multi-arch
   image on tags.
@@ -37,5 +37,5 @@ Status: proposed. Detail and review before implementing.
 ## Open questions
 
 - Registry: `ghcr.io/ddflare/ddkube`?
-- Add the release workflow now, or push images manually for v0.1.0?
+- Add the release workflow now, or push images manually for v0.1.0-alpha?
 - Is a Helm chart needed for the first release?
