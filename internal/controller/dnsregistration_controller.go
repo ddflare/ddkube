@@ -89,6 +89,27 @@ func (r *DNSRegistrationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 
+	// status.pendingUpdate is a DNS provider update reservation that acts as
+	// a lock: a record gets at most one provider update per
+	// spec.updateCooldown (at least 5m, the default). Dynamic DNS providers
+	// require clients not to update too often, and may block the hostname
+	// for update "abuse".
+	// reserveAndUpdate saves pendingUpdate and updateCooldownUntil in one
+	// status update before it calls the provider.
+	// A reconcile whose status update conflicts stops before the call, and
+	// later reconciles, even after a restart, find the reservation instead of
+	// updating again.
+	//
+	// The state machine:
+	//
+	//	no pending update --lookup differs, cooldown ended--> reserve, then update
+	//	pending update --lookup returns the updated address--> cleared
+	//	pending update --cooldown ended, lookup still differs--> new reservation
+	//	pending update --otherwise--> kept, Ready=False (UpdatePending)
+	//
+	// A cleared reservation compares the lookup with the desired address
+	// again. updateCooldownUntil outlives it, so a record that drifts right
+	// after an update still waits for the cooldown.
 	if pending := registration.Status.PendingUpdate; pending != nil {
 		return r.reconcilePendingUpdate(ctx, registration, manager, pending)
 	}
