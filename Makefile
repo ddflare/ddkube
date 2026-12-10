@@ -1,5 +1,10 @@
+# Image tag derived from git:
+# the tag without its leading v on a tagged commit (e.g., 0.1.0-alpha),
+# the git describe output on non-tagged commits (e.g., 0.1.0-alpha-3-gabc1234).
+# Override with make VERSION=...
+VERSION := $(or $(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v//'),dev)
 # Image URL to use all building/pushing image targets
-IMG ?= controller:latest
+IMG ?= quay.io/ddflare/ddkube:$(VERSION)
 # YEAR defines the year value used for substituting the YEAR placeholder in the boilerplate header.
 YEAR ?= $(shell date +%Y)
 
