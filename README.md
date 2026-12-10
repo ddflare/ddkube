@@ -260,9 +260,9 @@ Contributions are welcome. Open an issue to discuss larger changes first.
 - `make lint` runs golangci-lint.
 - `make test-e2e` builds the image, creates the `ddkube-test-e2e` Kind
   cluster (or reuses one with that name), deploys ddkube, and runs the
-  end-to-end tests. It deletes the cluster only if the tests pass. It
-  installs cert-manager unless you set `CERT_MANAGER_INSTALL_SKIP=true`, and
-  it leaves the image in `config/manager/kustomization.yaml` changed.
+  end-to-end tests. It deletes the cluster only if the tests pass, and it
+  leaves the image in `config/manager/kustomization.yaml` changed. It does
+  not install cert-manager unless you set `CERT_MANAGER_INSTALL_SKIP=false`.
 - `make help` lists the other targets.
 
 These targets download their tools, such as setup-envtest and golangci-lint,
