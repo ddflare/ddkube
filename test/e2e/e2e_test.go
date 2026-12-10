@@ -345,7 +345,7 @@ var _ = Describe("Manager", Ordered, func() {
 			var record corev1.ConfigMap
 			Expect(json.Unmarshal([]byte(output), &record)).To(Succeed())
 			Expect(record.Data).To(HaveKeyWithValue("address", "192.0.2.10"))
-			Expect(record.Data).To(HaveKeyWithValue("fqdn", "demo.example.com"))
+			Expect(record.Data).To(HaveKeyWithValue("fqdn", "demo.ddflare.org"))
 			Expect(record.OwnerReferences).To(HaveLen(1))
 			owner := record.OwnerReferences[0]
 			Expect(owner.Kind).To(Equal("DNSRegistration"))

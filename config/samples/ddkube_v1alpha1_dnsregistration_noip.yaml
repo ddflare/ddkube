@@ -17,8 +17,9 @@ metadata:
     app.kubernetes.io/managed-by: kustomize
   name: dnsregistration-noip-sample
 spec:
-  fqdn: home.example.net
+  fqdn: ddkube.ddns.net
   provider:
     type: NoIP
     credentialsSecretRef:
       name: noip-credentials
+  pollInterval: 1m

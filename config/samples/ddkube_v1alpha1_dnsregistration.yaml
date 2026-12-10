@@ -6,7 +6,8 @@ metadata:
     app.kubernetes.io/managed-by: kustomize
   name: dnsregistration-sample
 spec:
-  fqdn: demo.example.com
+  fqdn: demo.ddflare.org
   address: 192.0.2.10
   provider:
     type: ConfigMap
+  pollInterval: 1m
