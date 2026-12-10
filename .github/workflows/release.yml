@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Container image
+    uses: ./.github/workflows/container-image.yml
+    permissions:
+      contents: read
+      id-token: write # to mint the OIDC token for Sigstore signatures
+    with:
+      push-image: true
+    secrets:
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+
+  bundle:
+    name: Generate install bundle
+    needs: image
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: go.mod
+
+      - name: Generate the install bundle
+        env:
+          IMG: ${{ needs.image.outputs.img }}
+        run: |
+          test -n "$IMG" || { echo "::error::No image name from the image job"; exit 1; }
+          make build-installer IMG="$IMG"
+
+      - name: Upload the install bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: install-bundle
+          path: dist/install.yaml
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    name: Publish GitHub release
+    needs: bundle
+    permissions:
+      contents: write # to create the release and upload install.yaml
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the install bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: install-bundle
+          path: dist
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/install.yaml --clobber
+          else
+            prerelease=""
+            case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
+            gh release create "$GITHUB_REF_NAME" dist/install.yaml \
+              --verify-tag --generate-notes --title "$GITHUB_REF_NAME" $prerelease
+          fi

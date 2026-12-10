@@ -256,6 +256,8 @@ Generated code includes: status conditions (`metav1.Condition`), finalizers, own
 
 ## Distribution Options
 
+**ddkube:** does not commit `dist/install.yaml`. `.github/workflows/release.yml` generates it on `v*` tags and attaches it to the GitHub release; see the [distribution plan](.sdd/release/distribution.md).
+
 ### Option 1: YAML Bundle (Kustomize)
 
 ```bash
