@@ -38,6 +38,19 @@ checks for all registrations. Upgrade ddflare once a release supports
 cancellation and a deadline for the entire update.
 [ddflare issue #137](https://github.com/ddflare/ddflare/issues/137)
 
+### Rejected updates
+
+ddkube retries a failed provider update after every cooldown while the
+record still differs, whatever the provider answered. Some answers stay
+final until the configuration changes: a wrong token, a hostname the
+account does not own, or a hostname blocked for update abuse. Dyn and No-IP
+ask clients to stop sending updates after these responses until the problem
+is fixed. If a registration stays `UpdateFailed`, fix its credentials or
+hostname, or delete it. The post-MVP roadmap tracks stopping updates after
+such rejections.
+[Dyn return codes](https://help.dyn.com/return-codes.html) ·
+[No-IP update responses](https://www.noip.com/integrate/response)
+
 ### Cloudflare record validation
 
 Use a hostname with exactly one existing A record in DNS-only mode. The
