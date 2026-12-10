@@ -329,10 +329,11 @@ func (r *DNSRegistrationReconciler) reserveAndUpdate(
 		return ctrl.Result{}, err
 	}
 
+	logger := log.FromContext(ctx).WithValues("fqdn", registration.Spec.FQDN, "address", pending.Address)
+	logger.Info("Updating DNS record", "provider", registration.Spec.Provider.Type)
 	if err := manager.Update(registration.Spec.FQDN, pending.Address); err != nil {
 		// Provider error text can contain credentials.
-		log.FromContext(ctx).Error(nil, "Could not update DNS record",
-			"fqdn", registration.Spec.FQDN, "address", pending.Address, "errorType", fmt.Sprintf("%T", err))
+		logger.Error(nil, "Could not update DNS record", "errorType", fmt.Sprintf("%T", err))
 		ready.Reason = "UpdateFailed"
 		ready.Message = "Could not update the DNS record"
 		failedUpdate := pending.DeepCopy()
@@ -340,6 +341,8 @@ func (r *DNSRegistrationReconciler) reserveAndUpdate(
 		if _, statusErr := r.saveStatus(ctx, registration, ready, observedIPv4, failedUpdate, &cooldownUntil); statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
+	} else {
+		logger.Info("DNS record updated successfully")
 	}
 
 	delay := time.Until(pending.AttemptedAt.Add(firstVerificationDelay))
@@ -355,7 +358,8 @@ func (r *DNSRegistrationReconciler) saveStatus(
 	cooldownUntil *metav1.Time,
 ) (ctrl.Result, error) {
 	status := &registration.Status
-	statusChanged := meta.SetStatusCondition(&status.Conditions, ready)
+	readyChanged := meta.SetStatusCondition(&status.Conditions, ready)
+	statusChanged := readyChanged
 	if observedIPv4 != nil {
 		canonicalAddress := observedIPv4.String()
 		if status.LastResolvedAddress != canonicalAddress {
@@ -376,6 +380,10 @@ func (r *DNSRegistrationReconciler) saveStatus(
 		// Strict validation rejects reservations when the installed CRD lacks the reservation fields.
 		if err := r.Status().Update(ctx, registration, client.FieldValidation(metav1.FieldValidationStrict)); err != nil {
 			return ctrl.Result{}, err
+		}
+		if readyChanged {
+			log.FromContext(ctx).Info("Changed DNSRegistration readiness",
+				"status", ready.Status, "reason", ready.Reason, "message", ready.Message)
 		}
 	}
 
