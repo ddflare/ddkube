@@ -23,7 +23,7 @@ that the sample works outside `default`. One `It` runs these steps:
 
 1. Create the `ddkube-e2e` namespace.
 2. Run `kubectl apply -k config/samples -n ddkube-e2e`. This applies only
-   `dnsregistration-sample` (`demo.example.com`, `192.0.2.10`, ConfigMap
+   `dnsregistration-sample` (`demo.ddflare.org`, `192.0.2.10`, ConfigMap
    provider). It also covers the Kind acceptance check from
    [samples](samples.md#acceptance-checks).
 3. Wait up to 3 minutes for `Ready=True` with reason `AddressMatches` and
@@ -31,7 +31,7 @@ that the sample works outside `default`. One `It` runs these steps:
    the `1m` verification delay before it is checked, so 3 minutes leaves
    margin on slow CI runners.
 4. Check that ConfigMap `dnsregistration-sample` in `ddkube-e2e` holds
-   `address: 192.0.2.10` and `fqdn: demo.example.com`. Check that it has
+   `address: 192.0.2.10` and `fqdn: demo.ddflare.org`. Check that it has
    one owner reference with kind `DNSRegistration`, the registration's
    name and UID, and `controller: true`.
 5. Run `kubectl delete -k config/samples -n ddkube-e2e`. Wait up to
@@ -104,5 +104,6 @@ changed.
 - The suite installs cert-manager by default, but ddkube has no webhooks
   and its metrics endpoint does not use cert-manager certificates. Should
   the suite stop installing it? That would remove a download and speed up
-  CI. Recommendation: decide in the [distribution](distribution.md) slice
-  and run locally with `CERT_MANAGER_INSTALL_SKIP=true` until then.
+  CI. Answered in the [distribution](distribution.md) slice: the Makefile
+  skips it by default and the code stays for a future webhook or metrics
+  certificate; `CERT_MANAGER_INSTALL_SKIP=false` installs it.
