@@ -54,7 +54,8 @@ time.
 4. [Make the samples apply cleanly](release/samples.md)
 5. [Add a DNSRegistration e2e scenario](release/e2e.md)
 6. [Write the README](release/readme.md)
-7. [Publish an installable release](release/distribution.md)
+7. [Log reconcile outcomes](release/logging.md)
+8. [Publish an installable release](release/distribution.md)
 
 ## Post-MVP
 
