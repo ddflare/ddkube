@@ -1,21 +1,23 @@
 # ddkube
 
-ddkube is a Kubernetes operator that keeps a DNS A record pointed at an IPv4
-address. You describe the record in a `DNSRegistration`. ddkube checks it,
-updates it through [ddflare](https://github.com/ddflare/ddflare) when it
-drifts, and reports whether DNS returns the address you want. The address
-is either a static IPv4 or the controller's current public IPv4, so ddkube
-also works as a dynamic DNS client for clusters on a home or office
-connection.
+ddkube is a Kubernetes operator that enables in-cluster Dynamic DNS updates.
 
-Supported providers are Cloudflare, Dyn, and No-IP. A `ConfigMap` provider
-stores a simulated record in Kubernetes, so you can try ddkube without a DNS
-account.
+It introduces the `DNSRegistration` CRD, which lets you map a fully qualified
+domain name (FQDN) to either a static IPv4 address or the controller's current
+public IPv4 address. So, ddkube works as a dynamic DNS client for clusters on
+a home or office connection.
 
-In a Gateway API deployment, ddkube can maintain the hostname's A record
-while a Gateway and its attached routes handle traffic. The application team
-or the platform team can manage the registration and its credentials in its
-own namespace.
+ddkube talks to the DNS providers through the
+[ddflare](https://github.com/ddflare/ddflare) library.
+
+Supported providers are:
+- Cloudflare
+- Dyn
+- No-IP
+- ConfigMap
+
+`ConfigMap` is a simulated provider: it stores the record in a Kubernetes
+`ConfigMap`, so you can try ddkube without a DNS account.
 
 > [!WARNING]
 > ddkube is an alpha and is not ready for production. See
@@ -43,25 +45,28 @@ spec:
   updateCooldown: 5m
 ```
 
-- `fqdn` is the hostname. For a DNS provider it must identify one existing A
-  record; ddkube updates records but does not create them. Use one
-  registration per record. The field is immutable.
-- `address` is the desired IPv4. Omit it to use the controller's public IPv4,
-  discovered through `https://api.ipify.org`. The result reflects the
-  controller's network egress.
+- `fqdn` is the hostname, identified in the DNS provider as an existing A
+  record (ddkube updates records but does not create them). Use one
+  DNSRegistration per record. The field is immutable.
+- `address` is the desired IPv4 the hostname should resolve to. Omit it
+  to retrieve and use the controller's public IPv4, discovered through
+  `https://api.ipify.org`. The result reflects the controller's network
+  egress.
 - `provider.type` is `ConfigMap`, `Cloudflare`, `Dyn`, or `NoIP`, and is
   immutable. DNS providers need `provider.credentialsSecretRef.name`, a
-  Secret in the registration's namespace. Leave `provider.endpoint` unset.
-- `pollInterval` sets regular checks, with a minimum of `1m`. Registrations
-  without `address` default to `5m`. Registrations with `address` are checked
-  regularly only when you set it.
-- `updateCooldown` is the minimum time between writes. It defaults to `5m`
-  and cannot be shorter.
+  Secret in the registration's namespace that stores the authentication
+  token.
+- `pollInterval` sets regular checks of the `fqdn`/IPv4 mapping, with a minimum
+  of `1m`. Registrations without `address` default to `5m` while registrations
+  with `address` are checked regularly only when you set it.
+- `updateCooldown` is the minimum time between record updates sent to the DNS
+  provider. It defaults to `5m`, the minimum allowed value.
 
-ddkube looks up the record, writes the desired address if it differs, and
-confirms the write on later lookups. Deleting a registration leaves the
-external record in place. The `ConfigMap` provider's record is owned by the
-registration and is garbage-collected with it.
+ddkube looks up the `fqdn` record, updates it to the desired address if it
+differs, and confirms the write on later lookups. Deleting a registration
+leaves the external record in place. The `ConfigMap` provider's record (an
+actual `ConfigMap` resource) is owned by the `DNSRegistration` and is
+garbage-collected with it.
 
 ## Prerequisites
 
@@ -70,12 +75,30 @@ registration and is garbage-collected with it.
   [Kind](https://kind.sigs.k8s.io/).
 - To build from source: Go 1.26 or newer, Docker, `make`, and network access.
   The image build pulls the Go and distroless base images and the Go modules.
+- `curl`, to download the DNS provider samples.
 - `kind`, to follow the Kind steps or run the end-to-end tests.
 
 ## Install
 
-There is no published image yet, so build ddkube from source. On a Kind
-cluster, with Docker:
+Install v0.1.0-alpha:
+
+```sh
+kubectl apply -f https://github.com/ddflare/ddkube/releases/download/v0.1.0-alpha/install.yaml
+```
+
+This installs the CRD, RBAC, and controller into the `ddkube-system`
+namespace. The controller image is `quay.io/ddflare/ddkube:0.1.0-alpha`,
+built for `linux/amd64` and `linux/arm64`.
+
+Check that the controller is running:
+
+```sh
+kubectl get deployment -n ddkube-system ddkube-controller-manager
+```
+
+### Build from source
+
+On a Kind cluster, with Docker:
 
 ```sh
 git clone https://github.com/ddflare/ddkube.git
@@ -85,8 +108,6 @@ kind load docker-image ddkube:dev --name <cluster>
 make deploy IMG=ddkube:dev
 ```
 
-Use a tag other than `latest`. The controller sets no `imagePullPolicy`, so
-a `latest` image defaults to `Always` and Kind would not use the loaded one.
 For other clusters, push the image to a registry the cluster can pull from.
 To build with another container tool, set `CONTAINER_TOOL`, for example
 `CONTAINER_TOOL=podman`:
@@ -96,27 +117,22 @@ make docker-build docker-push IMG=<registry>/ddkube:<tag>
 make deploy IMG=<registry>/ddkube:<tag>
 ```
 
-`make deploy` installs the CRD, RBAC, and controller into the
-`ddkube-system` namespace. On first use, `make` downloads kustomize and
-controller-gen into `bin/`. `make deploy` also writes the image into
+`make deploy` installs the same resources as the release bundle.
+`make deploy` also writes the image into
 `config/manager/kustomization.yaml`; restore it with
 `git checkout config/manager/kustomization.yaml`.
 
-Check that the controller is running:
-
-```sh
-kubectl get deployment -n ddkube-system ddkube-controller-manager
-```
+Then check that the controller is running, as above.
 
 ## Quick start
 
 Create the `ConfigMap` sample. It keeps a simulated record for
-`demo.example.com` at `192.0.2.10` and needs no credentials. The samples set
+`demo.ddflare.org` at `192.0.2.10` and needs no credentials. The samples set
 no namespace, so these commands use the current namespace of your `kubectl`
 context; add `-n <namespace>` to use another one.
 
 ```sh
-kubectl apply -k config/samples
+kubectl apply -f https://raw.githubusercontent.com/ddflare/ddkube/v0.1.0-alpha/config/samples/ddkube_v1alpha1_dnsregistration.yaml
 kubectl get dnsregistrations -w
 ```
 
@@ -125,8 +141,8 @@ watching with Ctrl-C:
 
 ```text
 NAME                     FQDN               DESIRED      RESOLVED     READY   AGE
-dnsregistration-sample   demo.example.com   192.0.2.10                False   0s
-dnsregistration-sample   demo.example.com   192.0.2.10   192.0.2.10   True    60s
+dnsregistration-sample   demo.ddflare.org   192.0.2.10                False   0s
+dnsregistration-sample   demo.ddflare.org   192.0.2.10   192.0.2.10   True    60s
 ```
 
 The record is a ConfigMap with the registration's name:
@@ -150,11 +166,14 @@ metadata:
     uid: 5b17327b-7d4c-4a73-9bb6-762a741786d9
 data:
   address: 192.0.2.10
-  fqdn: demo.example.com
+  fqdn: demo.ddflare.org
 ```
 
-Clean up with `kubectl delete -k config/samples`. Kubernetes deletes the
-ConfigMap with the registration.
+Clean up. Kubernetes deletes the ConfigMap with the registration:
+
+```sh
+kubectl delete -f https://raw.githubusercontent.com/ddflare/ddkube/v0.1.0-alpha/config/samples/ddkube_v1alpha1_dnsregistration.yaml
+```
 
 ## Use a DNS provider
 
@@ -171,12 +190,12 @@ The hostname must have exactly one A record, and in Cloudflare that record
 must be DNS-only, not proxied. A proxied record resolves to Cloudflare's
 addresses, so ddkube can never confirm it.
 
-Edit `fqdn` and `address` in
-[the Cloudflare sample](config/samples/ddkube_v1alpha1_dnsregistration_cloudflare.yaml),
-then apply it:
+Download [the Cloudflare sample](config/samples/ddkube_v1alpha1_dnsregistration_cloudflare.yaml),
+edit `fqdn` and `address`, then apply it:
 
 ```sh
-kubectl apply -f config/samples/ddkube_v1alpha1_dnsregistration_cloudflare.yaml
+curl -LO https://raw.githubusercontent.com/ddflare/ddkube/v0.1.0-alpha/config/samples/ddkube_v1alpha1_dnsregistration_cloudflare.yaml
+kubectl apply -f ddkube_v1alpha1_dnsregistration_cloudflare.yaml
 ```
 
 [The No-IP sample](config/samples/ddkube_v1alpha1_dnsregistration_noip.yaml)
@@ -212,7 +231,7 @@ The `Ready` reasons are:
 | `AddressDiscoveryFailed` | `Unknown` | ddkube could not discover the controller's public IPv4 |
 
 `Ready=True` means ddkube's own lookup returned the desired address. Other
-resolvers can still return the old one until their cache expires.
+DNS resolvers can still return the old one until their cache expires.
 
 `kubectl get dnsregistration <name> -o yaml` shows the rest of the status:
 
@@ -220,23 +239,38 @@ resolvers can still return the old one until their cache expires.
   lookup, or one that finds no record, keeps it.
 - `pendingUpdate`: the address ddkube wrote and when, plus an `errorMessage`
   if the provider call failed. It clears once a lookup confirms the address.
-- `updateCooldownUntil`: the earliest time of the next write. It stays in
-  effect after `pendingUpdate` clears.
+- `updateCooldownUntil`: the earliest time the next write is allowed, to
+  enforce only one update every `spec.updateCooldown`. It stays in effect
+  after `pendingUpdate` clears.
 
-ddkube reads the credentials Secret on each check. After fixing a Secret,
-wait for the next poll. A registration with `address` and no `pollInterval`
-is not polled, so add or change an annotation to trigger a check:
+ddkube reads the credentials Secret on each check. If you fix a Secret,
+it is picked up in the next poll.
+
+A registration with `address` and no `pollInterval` is not polled, so add
+or change an annotation if you want to trigger a check:
 
 ```sh
 kubectl annotate dnsregistration <name> ddkube.ddflare.org/recheck="$(date +%s)" --overwrite
 ```
 
-## Known limitations
+## Known issues and limitations
 
-- ddkube is an alpha and is not ready for production.
+- ddkube is in alpha state and is not ready for production at this stage.
+- Updates are not immediate. ddkube notices a change at the next check,
+  every `5m` by default for registrations without `address`. After an
+  update, it waits for `updateCooldown` (at least `5m`) before updating the
+  same record again, so an address that changes twice within a few minutes
+  stays stale until the cooldown ends.
 - A provider update that never returns blocks checks for every registration.
   See [provider update deadlines](docs/providers.md#provider-update-deadlines).
-- Cloudflare records need care: see
+- A provider that rejects an update for good, for example a wrong token or a
+  blocked hostname, is retried after every cooldown. Dyn and No-IP expect
+  clients to stop after such responses. See
+  [rejected updates](docs/providers.md#rejected-updates).
+- Cloudflare registrations support only DNS-only A records, not proxied ones,
+  and only zones that are a domain like `example.com`: zones such as
+  `example.co.uk` or delegated subzones such as `team.example.com` are not
+  supported. See
   [record validation](docs/providers.md#cloudflare-record-validation) and
   [zone lookup](docs/providers.md#cloudflare-zone-lookup).
 - Only IPv4 A records are supported.
@@ -247,8 +281,10 @@ Delete the registrations first, then the controller and the CRD:
 
 ```sh
 kubectl delete dnsregistrations --all --all-namespaces
-make undeploy
+kubectl delete -f https://github.com/ddflare/ddkube/releases/download/v0.1.0-alpha/install.yaml
 ```
+
+If you built from source, run `make undeploy` instead of the second command.
 
 Records at DNS providers stay in place.
 
